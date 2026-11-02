@@ -122,7 +122,7 @@ fun EasyTierScreen(
     val context = LocalContext.current
 
     LaunchedEffect(Unit) {
-        EasyTierRepository.init(context)
+        EasyTierRepository.init()
     }
 
     val profiles by EasyTierRepository.profiles.collectAsState()
@@ -164,7 +164,7 @@ fun EasyTierScreen(
     val isOtherProfileRunning = runtimeState.isRunning && runningProfile != null && runningProfile?.id != currentProfile.id
 
     fun doStartNetwork(switchToStatusTab: Boolean) {
-        val res = EasyTierRepository.startNetwork(context, currentProfile)
+        val res = EasyTierRepository.startNetwork(currentProfile)
         if (res.isSuccess) {
             Toast.makeText(context, "EasyTier 组网已启动", Toast.LENGTH_SHORT).show()
             if (switchToStatusTab) activeTab = 1
@@ -178,7 +178,7 @@ fun EasyTierScreen(
     }
 
     fun doRestartNetwork(switchToStatusTab: Boolean) {
-        val res = EasyTierRepository.restartNetwork(context, currentProfile)
+        val res = EasyTierRepository.restartNetwork(currentProfile)
         if (res.isSuccess) {
             Toast.makeText(context, "EasyTier 组网已更新并重启", Toast.LENGTH_SHORT).show()
             if (switchToStatusTab) activeTab = 1
@@ -231,7 +231,7 @@ fun EasyTierScreen(
 
     fun updateCurrent(transform: (EasyTierNetworkProfile) -> EasyTierNetworkProfile) {
         val updated = transform(currentProfile)
-        EasyTierRepository.updateProfile(context, updated)
+        EasyTierRepository.updateProfile(updated)
     }
 
     Scaffold(
@@ -481,7 +481,7 @@ fun EasyTierScreen(
                                     }
                                 },
                                 onClick = {
-                                    EasyTierRepository.selectProfile(context, item.id)
+                                    EasyTierRepository.selectProfile(item.id)
                                     showProfileDropdown = false
                                 }
                             )
@@ -1840,7 +1840,7 @@ fun EasyTierScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        EasyTierRepository.createProfile(context, nameInput)
+                        EasyTierRepository.createProfile(nameInput)
                         showCreateProfileDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AppTheme.colors.brandPrimary)
@@ -1905,7 +1905,7 @@ fun EasyTierScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        EasyTierRepository.deleteProfile(context, currentProfile.id)
+                        EasyTierRepository.deleteProfile(currentProfile.id)
                         showDeleteConfirmDialog = false
                         Toast.makeText(context, "已删除组网配置", Toast.LENGTH_SHORT).show()
                     },

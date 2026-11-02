@@ -23,6 +23,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "MihoTier"
+include(":core-common")
 include(":app")
 include(":easytier")
 include(":core")

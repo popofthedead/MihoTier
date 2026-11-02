@@ -409,7 +409,7 @@ fun ClashProxyScreen(
     if (showRulesDialog) {
         val yamlText = remember(state.proxyMode) {
             try {
-                ConfigManager.getConfig(context)
+                ConfigManager.getConfig()
             } catch (e: Exception) {
                 ""
             }

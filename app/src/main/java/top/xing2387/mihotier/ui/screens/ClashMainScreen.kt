@@ -277,8 +277,8 @@ fun ClashMainScreen(
                             if (res.isSuccessful) {
                                 val json = JSONObject(res.body?.string() ?: "")
                                 val rawM = json.optString("mode", "rule")
-                                val m = if (EasyTierRepository.getBridgeRoutingInfo(context).enabled &&
-                                    ConfigManager.getConfiguredClashMode(context) == "global"
+                                val m = if (EasyTierRepository.getBridgeRoutingInfo().enabled &&
+                                    ConfigManager.getConfiguredClashMode() == "global"
                                 ) {
                                     "global"
                                 } else {
@@ -339,9 +339,8 @@ fun ClashMainScreen(
     fun updateProxyMode(newMode: String) {
         coroutineScope.launch(Dispatchers.IO) {
             try {
-                val currentOverrides = OverrideSettingsRepository.load(context)
+                val currentOverrides = OverrideSettingsRepository.load()
                 OverrideSettingsRepository.save(
-                    context,
                     currentOverrides.copy(enableOverride = true, mode = newMode.lowercase())
                 )
                 rawProxyMode = newMode
@@ -350,7 +349,7 @@ fun ClashMainScreen(
                     "direct" -> "直连模式"
                     else -> "规则分流"
                 }
-                if (EasyTierRepository.getBridgeRoutingInfo(context).enabled && isRunning) {
+                if (EasyTierRepository.getBridgeRoutingInfo().enabled && isRunning) {
                     withContext(Dispatchers.Main) {
                         onRestartVpn()
                         Toast.makeText(context, "模式已切换为 $proxyModeText", Toast.LENGTH_SHORT).show()
@@ -383,7 +382,7 @@ fun ClashMainScreen(
         }
         isUpdatingProfile = true
         coroutineScope.launch {
-            val result = ConfigManager.downloadAndSaveConfig(context, prof.url, prof.id)
+            val result = ConfigManager.downloadAndSaveConfig(prof.url, prof.id)
             isUpdatingProfile = false
             if (result.isSuccess) {
                 Toast.makeText(context, "配置文件已更新", Toast.LENGTH_SHORT).show()

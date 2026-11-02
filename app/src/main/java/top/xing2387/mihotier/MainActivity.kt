@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import top.xing2387.mihotier.core.config.AppSettingsRepository
+import top.xing2387.mihotier.core.config.applyExcludeFromRecents
 import top.xing2387.mihotier.core.model.TrafficStats
 import top.xing2387.mihotier.core.vpn.UnifiedVpnService
 import top.xing2387.mihotier.ui.screens.AppSelectionScreen

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import top.xing2387.mihotier.core.config.AppSettingsRepository
+import top.xing2387.mihotier.core.config.applyExcludeFromRecents
 import top.xing2387.mihotier.ui.theme.AppTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,10 +67,10 @@ fun AppSettingsScreen(
 ) {
     val context = LocalContext.current
     var showSpeedNotification by remember {
-        mutableStateOf(AppSettingsRepository.isShowSpeedNotification(context))
+        mutableStateOf(AppSettingsRepository.isShowSpeedNotification())
     }
     var excludeFromRecents by remember {
-        mutableStateOf(AppSettingsRepository.isExcludeFromRecents(context))
+        mutableStateOf(AppSettingsRepository.isExcludeFromRecents())
     }
     var showAboutDialog by remember { mutableStateOf(false) }
     val appVersion = remember(context) {
@@ -151,7 +152,7 @@ fun AppSettingsScreen(
                         checked = showSpeedNotification,
                         onCheckedChange = { checked ->
                             showSpeedNotification = checked
-                            AppSettingsRepository.setShowSpeedNotification(context, checked)
+                            AppSettingsRepository.setShowSpeedNotification(checked)
                             if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 if (ContextCompat.checkSelfPermission(
                                         context,
@@ -176,7 +177,8 @@ fun AppSettingsScreen(
                         checked = excludeFromRecents,
                         onCheckedChange = { checked ->
                             excludeFromRecents = checked
-                            AppSettingsRepository.setExcludeFromRecents(context, checked)
+                            AppSettingsRepository.setExcludeFromRecents(checked)
+                            AppSettingsRepository.applyExcludeFromRecents(context, checked)
                             val tip = if (checked) {
                                 "已开启：应用切至后台后将不出现在系统最近任务列表中"
                             } else {

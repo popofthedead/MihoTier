@@ -1,7 +1,5 @@
 package top.xing2387.mihotier.core.config
 
-import android.content.Context
-import top.xing2387.mihotier.core.storage.AndroidStorageProvider
 import top.xing2387.mihotier.core.storage.KeyValueStore
 import top.xing2387.mihotier.core.storage.PlatformStorage
 
@@ -28,15 +26,12 @@ data class MetaFeaturesSettings(
 object MetaFeaturesSettingsRepository {
     private const val PREFS_NAME = "clash_meta_features_settings"
 
-    private fun getStore(context: Context? = null): KeyValueStore {
-        if (context != null && !PlatformStorage.isInitialized()) {
-            PlatformStorage.init(AndroidStorageProvider(context))
-        }
+    private fun getStore(): KeyValueStore {
         return PlatformStorage.getStore(PREFS_NAME)
     }
 
-    fun load(context: Context? = null): MetaFeaturesSettings {
-        val store = getStore(context)
+    fun load(): MetaFeaturesSettings {
+        val store = getStore()
         val defaults = MetaFeaturesSettings()
         return MetaFeaturesSettings(
             enableMetaFeatures = store.getBoolean("enable_meta_features", defaults.enableMetaFeatures),
@@ -56,8 +51,8 @@ object MetaFeaturesSettingsRepository {
         )
     }
 
-    fun save(context: Context? = null, settings: MetaFeaturesSettings) {
-        val store = getStore(context)
+    fun save(settings: MetaFeaturesSettings) {
+        val store = getStore()
         store.putBoolean("enable_meta_features", settings.enableMetaFeatures)
         store.putBoolean("sniffer_enable", settings.snifferEnable)
         store.putBoolean("sniffer_override_dest", settings.snifferOverrideDest)

@@ -1,13 +1,11 @@
 package top.xing2387.mihotier.core.config
 
-import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import top.xing2387.mihotier.core.engine.CoreEngineBridge
-import top.xing2387.mihotier.core.storage.AndroidStorageProvider
 import top.xing2387.mihotier.core.storage.PlatformStorage
 import java.io.File
 
@@ -26,14 +24,7 @@ object ProfileRepository {
     private val _profiles = MutableStateFlow<List<Profile>>(emptyList())
     val profiles: StateFlow<List<Profile>> = _profiles.asStateFlow()
 
-    private fun ensureStorage(context: Context? = null) {
-        if (context != null && !PlatformStorage.isInitialized()) {
-            PlatformStorage.init(AndroidStorageProvider(context))
-        }
-    }
-
-    fun init(context: Context? = null) {
-        ensureStorage(context)
+    fun init() {
         val file = File(PlatformStorage.getFilesDir(), PROFILES_FILE)
         if (file.exists()) {
             try {
@@ -61,8 +52,7 @@ object ProfileRepository {
         }
     }
 
-    fun saveProfile(context: Context? = null, profile: Profile, reloadIfActive: Boolean = true) {
-        ensureStorage(context)
+    fun saveProfile(profile: Profile, reloadIfActive: Boolean = true) {
         val currentList = _profiles.value.toMutableList()
         val index = currentList.indexOfFirst { it.id == profile.id }
         if (index != -1) {
@@ -88,16 +78,14 @@ object ProfileRepository {
         }
     }
 
-    fun deleteProfile(context: Context? = null, id: String) {
-        ensureStorage(context)
+    fun deleteProfile(id: String) {
         val currentList = _profiles.value.toMutableList()
         currentList.removeAll { it.id == id }
         _profiles.value = currentList
         persist(currentList)
     }
 
-    fun setActiveProfile(context: Context? = null, id: String) {
-        ensureStorage(context)
+    fun setActiveProfile(id: String) {
         val currentActiveId = getActiveProfile()?.id
         if (currentActiveId == id) return
 

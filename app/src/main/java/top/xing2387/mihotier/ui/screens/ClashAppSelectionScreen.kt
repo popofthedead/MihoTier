@@ -158,7 +158,7 @@ fun ClashAppSelectionScreen(
     var isLoading by remember { mutableStateOf(true) }
 
     var savedPackages by remember {
-        mutableStateOf(NetworkSettingsRepository.load(context).accessControlPackages)
+        mutableStateOf(NetworkSettingsRepository.load().accessControlPackages)
     }
     var selectedPackages by remember { mutableStateOf(savedPackages) }
 
@@ -207,9 +207,8 @@ fun ClashAppSelectionScreen(
     }
 
     fun doSave() {
-        val currentSettings = NetworkSettingsRepository.load(context)
+        val currentSettings = NetworkSettingsRepository.load()
         NetworkSettingsRepository.save(
-            context,
             currentSettings.copy(accessControlPackages = selectedPackages)
         )
         savedPackages = selectedPackages

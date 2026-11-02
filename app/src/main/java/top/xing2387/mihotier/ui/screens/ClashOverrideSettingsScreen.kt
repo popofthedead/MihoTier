@@ -95,6 +95,7 @@ import top.xing2387.mihotier.core.config.ConfigManager
 import top.xing2387.mihotier.core.config.OriginalConfigSnapshot
 import top.xing2387.mihotier.core.config.OverrideSettings
 import top.xing2387.mihotier.core.config.OverrideSettingsRepository
+import top.xing2387.mihotier.core.config.exportOverriddenConfigToUri
 import top.xing2387.mihotier.ui.theme.AppTheme
 import top.xing2387.mihotier.ui.theme.appTextFieldColors
 
@@ -114,9 +115,9 @@ fun ClashOverrideSettingsScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var savedSettings by remember { mutableStateOf(OverrideSettingsRepository.load(context)) }
+    var savedSettings by remember { mutableStateOf(OverrideSettingsRepository.load()) }
     var currentSettings by remember { mutableStateOf(savedSettings) }
-    val originalSnapshot = remember { ConfigManager.getOriginalConfigSnapshot(context) }
+    val originalSnapshot = remember { ConfigManager.getOriginalConfigSnapshot() }
 
     val hasChanges = currentSettings != savedSettings
 
@@ -229,7 +230,7 @@ fun ClashOverrideSettingsScreen(
     }
 
     fun doSave() {
-        OverrideSettingsRepository.save(context, currentSettings)
+        OverrideSettingsRepository.save(currentSettings)
         savedSettings = currentSettings
         if (isRunning) {
             onRestartVpn()
@@ -956,7 +957,6 @@ private fun OriginalConfigInspectorScreen(
 
     val overriddenYaml = remember(snapshot.rawYaml, currentSettings) {
         ConfigManager.generateOverriddenConfig(
-            context,
             currentSettings.copy(enableOverride = true)
         )
     }

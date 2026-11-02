@@ -1,10 +1,8 @@
 # Gradle & Android build outputs
 *.iml
 .gradle/
-/build/
-/app/build/
-/core/build/
-/easytier/build/
+build/
+**/build/
 /captures/
 .externalNativeBuild/
 .cxx/

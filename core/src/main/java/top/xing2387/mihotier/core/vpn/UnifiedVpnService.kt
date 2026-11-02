@@ -39,13 +39,10 @@ import org.json.JSONObject
 import top.xing2387.mihotier.core.engine.CoreEngineBridge
 import top.xing2387.mihotier.core.engine.CoreEngineController
 import top.xing2387.mihotier.core.model.TrafficStats
+import top.xing2387.mihotier.core.storage.AndroidStorageProvider
+import top.xing2387.mihotier.core.storage.PlatformStorage
 import top.xing2387.mihotier.core.R
-import top.xing2387.mihotier.core.config.AppSettingsRepository
-import top.xing2387.mihotier.core.config.BandwidthFormatter
-import top.xing2387.mihotier.core.config.ConfigManager
-import top.xing2387.mihotier.core.config.EasyTierRepository
-import top.xing2387.mihotier.core.config.NetworkSettingsRepository
-import top.xing2387.mihotier.core.config.ProfileRepository
+import top.xing2387.mihotier.core.config.*
 import top.xing2387.mihotier.easytier.EasyTierNative
 import top.xing2387.mihotier.easytier.SocketProtectCallback
 import java.io.File
@@ -117,6 +114,9 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback, CoreEngineControl
 
     override fun onCreate() {
         super.onCreate()
+        if (!PlatformStorage.isInitialized()) {
+            PlatformStorage.init(AndroidStorageProvider(this))
+        }
         activeService = this
         CoreEngineBridge.controller = this
         CoreEngineBridge.resetTunSignatureHandler = { resetEasyTierTunSignature() }

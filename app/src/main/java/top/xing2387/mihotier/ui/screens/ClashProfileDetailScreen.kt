@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
 import top.xing2387.mihotier.core.config.ConfigManager
 import top.xing2387.mihotier.core.config.Profile
 import top.xing2387.mihotier.core.config.ProfileRepository
+import top.xing2387.mihotier.core.config.copyConfigFromUri
 import top.xing2387.mihotier.ui.theme.AppTheme
 import top.xing2387.mihotier.ui.theme.appTextFieldColors
 import java.io.File
@@ -241,7 +242,7 @@ fun ClashProfileDetailScreen(
         coroutineScope.launch {
             val existingFile = File(File(context.filesDir, "config"), "$id.yaml")
             val result = if (isSubscription) {
-                ConfigManager.downloadAndSaveConfig(context, url.trim(), id)
+                ConfigManager.downloadAndSaveConfig(url.trim(), id)
             } else if (localUri != null && !existingFile.exists()) {
                 ConfigManager.copyConfigFromUri(context, localUri!!, id)
             } else {
@@ -259,7 +260,7 @@ fun ClashProfileDetailScreen(
                     lastUpdated = System.currentTimeMillis(),
                     isActive = shouldActivate
                 )
-                ProfileRepository.saveProfile(context, profile)
+                ProfileRepository.saveProfile(profile)
                 Toast.makeText(context, "配置已保存并导入", Toast.LENGTH_SHORT).show()
                 onNavigateBack()
             } else {

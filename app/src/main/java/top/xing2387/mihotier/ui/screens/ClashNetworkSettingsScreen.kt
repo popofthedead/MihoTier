@@ -79,14 +79,14 @@ fun ClashNetworkSettingsScreen(
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var savedSettings by remember { mutableStateOf(NetworkSettingsRepository.load(context)) }
+    var savedSettings by remember { mutableStateOf(NetworkSettingsRepository.load()) }
     var currentSettings by remember { mutableStateOf(savedSettings) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val latest = NetworkSettingsRepository.load(context)
+                val latest = NetworkSettingsRepository.load()
                 if (latest.accessControlPackages != savedSettings.accessControlPackages) {
                     savedSettings = savedSettings.copy(accessControlPackages = latest.accessControlPackages)
                     currentSettings = currentSettings.copy(accessControlPackages = latest.accessControlPackages)
@@ -106,7 +106,7 @@ fun ClashNetworkSettingsScreen(
     var showAccessControlDialog by remember { mutableStateOf(false) }
 
     fun doSave() {
-        NetworkSettingsRepository.save(context, currentSettings)
+        NetworkSettingsRepository.save(currentSettings)
         savedSettings = currentSettings
         if (isRunning) {
             onRestartVpn()
@@ -333,7 +333,7 @@ fun ClashNetworkSettingsScreen(
                         subtitle = if (pkgCount == 0) "配置允许或绕过代理的应用程序" else "已选择 $pkgCount 个应用",
                         onClick = {
                             if (currentSettings != savedSettings) {
-                                NetworkSettingsRepository.save(context, currentSettings)
+                                NetworkSettingsRepository.save(currentSettings)
                                 savedSettings = currentSettings
                             }
                             onNavigateToAppSelection()

@@ -84,9 +84,9 @@ fun ClashMetaFeaturesScreen(
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var savedSettings by remember { mutableStateOf(MetaFeaturesSettingsRepository.load(context)) }
+    var savedSettings by remember { mutableStateOf(MetaFeaturesSettingsRepository.load()) }
     var currentSettings by remember { mutableStateOf(savedSettings) }
-    val originalSnapshot = remember { ConfigManager.getOriginalConfigSnapshot(context) }
+    val originalSnapshot = remember { ConfigManager.getOriginalConfigSnapshot() }
 
     val hasChanges = currentSettings != savedSettings
 
@@ -100,7 +100,7 @@ fun ClashMetaFeaturesScreen(
     var showGeodataModeDialog by remember { mutableStateOf(false) }
 
     fun doSave() {
-        MetaFeaturesSettingsRepository.save(context, currentSettings)
+        MetaFeaturesSettingsRepository.save(currentSettings)
         savedSettings = currentSettings
         if (isRunning) {
             onRestartVpn()

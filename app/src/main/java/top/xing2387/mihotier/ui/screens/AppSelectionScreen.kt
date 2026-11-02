@@ -112,8 +112,8 @@ fun AppSelectionScreen(
     }
 
     LaunchedEffect(Unit) {
-        ProfileRepository.init(context)
-        EasyTierRepository.init(context)
+        ProfileRepository.init()
+        EasyTierRepository.init()
     }
 
     val easyTierProfiles by EasyTierRepository.profiles.collectAsState()
@@ -137,7 +137,7 @@ fun AppSelectionScreen(
         easyTierTargetRunning = true
         coroutineScope.launch {
             val res = withContext(Dispatchers.IO) {
-                EasyTierRepository.startNetwork(context, profile)
+                EasyTierRepository.startNetwork(profile)
             }
             isEasyTierTransitioning = false
             easyTierTargetRunning = null
@@ -194,8 +194,8 @@ fun AppSelectionScreen(
         activeProfile?.name?.ifBlank { "默认配置" } ?: "内置默认配置"
     }
 
-    val overrideSettings = remember { OverrideSettingsRepository.load(context) }
-    val metaSettings = remember { MetaFeaturesSettingsRepository.load(context) }
+    val overrideSettings = remember { OverrideSettingsRepository.load() }
+    val metaSettings = remember { MetaFeaturesSettingsRepository.load() }
 
     var proxyModeText by remember { mutableStateOf("规则分流 (Rule)") }
     var currentNodeName by remember { mutableStateOf(if (isRunning) "获取中..." else "未连接") }
@@ -217,8 +217,8 @@ fun AppSelectionScreen(
                             if (res.isSuccessful) {
                                 val json = JSONObject(res.body?.string() ?: "")
                                 val rawM = json.optString("mode", "rule")
-                                val m = if (EasyTierRepository.getBridgeRoutingInfo(context).enabled &&
-                                    ConfigManager.getConfiguredClashMode(context) == "global"
+                                val m = if (EasyTierRepository.getBridgeRoutingInfo().enabled &&
+                                    ConfigManager.getConfiguredClashMode() == "global"
                                 ) {
                                     "global"
                                 } else {

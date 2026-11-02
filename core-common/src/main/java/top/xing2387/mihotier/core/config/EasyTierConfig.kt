@@ -1,7 +1,8 @@
 package top.xing2387.mihotier.core.config
 
-import android.content.Context
-import android.util.Log
+import top.xing2387.mihotier.core.storage.KeyValueStore
+import top.xing2387.mihotier.core.storage.PlatformStorage
+import top.xing2387.mihotier.core.util.Logger as Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,10 +16,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import top.xing2387.mihotier.core.engine.CoreEngineBridge
-import top.xing2387.mihotier.core.storage.AndroidStorageProvider
-import top.xing2387.mihotier.core.storage.KeyValueStore
-import top.xing2387.mihotier.core.storage.PlatformStorage
-import top.xing2387.mihotier.easytier.EasyTierNative
+import top.xing2387.mihotier.core.engine.EasyTierBridge
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -284,7 +282,6 @@ object EasyTierRepository {
     private val historicalLogs = mutableListOf<String>()
     private val seenRawEvents = LinkedHashSet<String>()
 
-    private var appContext: Context? = null
     private val repoScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var pollingJob: Job? = null
     private var initialized = false
@@ -296,22 +293,13 @@ object EasyTierRepository {
     @Volatile
     private var lastTxTotalBytes: Long = 0L
 
-    private fun getStore(context: Context? = null): KeyValueStore {
-        if (context != null) {
-            appContext = context.applicationContext
-            if (!PlatformStorage.isInitialized()) {
-                PlatformStorage.init(AndroidStorageProvider(context))
-            }
-        }
+    private fun getStore(): KeyValueStore {
         return PlatformStorage.getStore(PREFS_NAME)
     }
 
-    fun init(context: Context? = null) {
-        if (context != null) {
-            appContext = context.applicationContext
-        }
+    fun init() {
         if (initialized && _profiles.value.isNotEmpty()) return
-        val store = getStore(context)
+        val store = getStore()
         val raw = store.getString(KEY_PROFILES_JSON, null)
         val loaded = if (!raw.isNullOrBlank()) {
             parseProfilesJson(raw)
@@ -367,7 +355,7 @@ object EasyTierRepository {
         }
 
         if (loaded.isEmpty() || migratedAny) {
-            saveToPrefs(context)
+            saveToPrefs()
         }
         if (!migratedListenersFlag || !migratedDefaultsV2Flag) {
             store.putBoolean(KEY_MIGRATED_EPHEMERAL_LISTENERS, true)
@@ -393,18 +381,14 @@ object EasyTierRepository {
         }
     }
 
-    fun selectProfile(context: Context? = null, id: String) {
+    fun selectProfile(id: String) {
         if (_profiles.value.any { it.id == id }) {
             _selectedProfileId.value = id
-            getStore(context).putString(KEY_SELECTED_ID, id)
+            getStore().putString(KEY_SELECTED_ID, id)
         }
     }
 
-    fun selectProfile(id: String) {
-        selectProfile(null, id)
-    }
-
-    fun createProfile(context: Context? = null, name: String): EasyTierNetworkProfile {
+    fun createProfile(name: String): EasyTierNetworkProfile {
         val cleanName = name.trim().ifEmpty { "easytier-${_profiles.value.size + 1}" }
         val newProfile = EasyTierNetworkProfile(
             id = UUID.randomUUID().toString(),
@@ -420,20 +404,16 @@ object EasyTierRepository {
         )
         _profiles.value = _profiles.value + newProfile
         _selectedProfileId.value = newProfile.id
-        saveToPrefs(context)
+        saveToPrefs()
         return newProfile
     }
 
-    fun createProfile(name: String): EasyTierNetworkProfile = createProfile(null, name)
-
-    fun updateProfile(context: Context? = null, updated: EasyTierNetworkProfile) {
+    fun updateProfile(updated: EasyTierNetworkProfile) {
         _profiles.value = _profiles.value.map { if (it.id == updated.id) updated else it }
-        saveToPrefs(context)
+        saveToPrefs()
     }
 
-    fun updateProfile(updated: EasyTierNetworkProfile) = updateProfile(null, updated)
-
-    fun deleteProfile(context: Context? = null, id: String): Boolean {
+    fun deleteProfile(id: String): Boolean {
         if (_profiles.value.size <= 1) return false
         if (_runtimeState.value.isRunning && _runtimeState.value.runningProfileId == id) {
             stopNetwork()
@@ -443,11 +423,9 @@ object EasyTierRepository {
         if (_selectedProfileId.value == id) {
             _selectedProfileId.value = remaining.first().id
         }
-        saveToPrefs(context)
+        saveToPrefs()
         return true
     }
-
-    fun deleteProfile(id: String): Boolean = deleteProfile(null, id)
 
     fun isValidIpv4(ip: String): Boolean {
         val trimmed = ip.trim().substringBefore("/")
@@ -518,17 +496,14 @@ object EasyTierRepository {
 
     fun validateToml(tomlStr: String): String {
         return try {
-            EasyTierNative.nativeValidateConfig(tomlStr)
+            EasyTierBridge.validateConfig(tomlStr)
         } catch (e: Throwable) {
-            "JNI 调用失败: ${e.message}"
+            "配置校验失败: ${e.message}"
         }
     }
 
-    fun startNetwork(context: Context? = null, profile: EasyTierNetworkProfile): Result<Unit> {
-        if (context != null) {
-            appContext = context.applicationContext
-        }
-        updateProfile(context, profile)
+    fun startNetwork(profile: EasyTierNetworkProfile): Result<Unit> {
+        updateProfile(profile)
 
         val validationError = validateProfile(profile)
         if (validationError.isNotBlank()) {
@@ -550,7 +525,7 @@ object EasyTierRepository {
 
         val toml = profile.toTomlString()
         val code = try {
-            EasyTierNative.nativeStartEasyTier(toml)
+            EasyTierBridge.startEasyTier(toml)
         } catch (e: Throwable) {
             Log.e("EasyTierRepo", "Exception starting EasyTier", e)
             return Result.failure(e)
@@ -558,7 +533,7 @@ object EasyTierRepository {
 
         if (code != 0) {
             val err = try {
-                EasyTierNative.nativeGetLastError().ifBlank {
+                EasyTierBridge.getLastError().ifBlank {
                     "启动 EasyTier 失败 (code=$code)"
                 }
             } catch (_: Throwable) {
@@ -610,7 +585,7 @@ object EasyTierRepository {
             lastTxTotalBytes = 0L
             _runningProfile.value = null
             CoreEngineBridge.resetEasyTierTunSignature()
-            EasyTierNative.nativeStopEasyTier()
+            EasyTierBridge.stopEasyTier()
             val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
             val remainingLogs = synchronized(historicalLogs) {
                 historicalLogs.add("[$timeStr] [INFO] 已停止 EasyTier 组网实例")
@@ -632,7 +607,7 @@ object EasyTierRepository {
         }
     }
 
-    fun restartNetwork(context: Context, profile: EasyTierNetworkProfile): Result<Unit> {
+    fun restartNetwork(profile: EasyTierNetworkProfile): Result<Unit> {
         val validationErr = validateProfile(profile)
         if (validationErr.isNotBlank()) {
             _runtimeState.value = _runtimeState.value.copy(lastError = validationErr)
@@ -643,12 +618,12 @@ object EasyTierRepository {
             Thread.sleep(150)
         } catch (_: InterruptedException) {
         }
-        return startNetwork(context, profile)
+        return startNetwork(profile)
     }
 
     fun refreshRuntimeStatus(activeProfile: EasyTierNetworkProfile? = null) {
         try {
-            val statusJsonStr = EasyTierNative.nativeGetNodeStatus()
+            val statusJsonStr = EasyTierBridge.getNodeStatus()
             val json = JSONObject(statusJsonStr)
             val running = json.optBoolean("running", false)
             if (!running) {
@@ -853,8 +828,8 @@ object EasyTierRepository {
      * Compute active EasyTier SOCKS5 port and normalized virtual LAN / subnet proxy CIDRs
      * so Mihomo and UnifiedVpnService can automatically route EasyTier traffic.
      */
-    fun getBridgeRoutingInfo(context: Context? = null): EasyTierBridgeRoutingInfo {
-        init(context)
+    fun getBridgeRoutingInfo(): EasyTierBridgeRoutingInfo {
+        init()
         val state = _runtimeState.value
         val profile = _profiles.value.find { it.id == state.runningProfileId }
             ?: _profiles.value.find { it.id == _selectedProfileId.value }
@@ -868,7 +843,7 @@ object EasyTierRepository {
         val enabled = state.isRunning && (profile?.socks5Enabled != false) && (socks5Port in 1..65535)
 
         val cidrs = LinkedHashSet<Pair<String, Int>>()
-        val store = getStore(context)
+        val store = getStore()
 
         // 1. Live allocated IPv4 (DHCP or static)
         normalizeToNetworkCidr(state.allocatedIpv4, defaultPrefix = profile?.networkLength ?: 24)?.let {
@@ -920,8 +895,8 @@ object EasyTierRepository {
     /**
      * Computes the standalone Android TUN configuration for EasyTier when Mihomo is NOT running.
      */
-    fun getStandaloneTunConfig(context: Context): EasyTierStandaloneTunConfig {
-        init(context)
+    fun getStandaloneTunConfig(): EasyTierStandaloneTunConfig {
+        init()
         val state = _runtimeState.value
         if (!state.isRunning) return EasyTierStandaloneTunConfig(enabled = false)
 
@@ -1065,7 +1040,7 @@ object EasyTierRepository {
         }
     }
 
-    private fun saveToPrefs(context: Context? = null) {
+    private fun saveToPrefs() {
         val arr = JSONArray()
         _profiles.value.forEach { p ->
             val obj = JSONObject().apply {
@@ -1116,7 +1091,7 @@ object EasyTierRepository {
             arr.put(obj)
         }
 
-        val store = getStore(context)
+        val store = getStore()
         store.putString(KEY_PROFILES_JSON, arr.toString())
         store.putString(KEY_SELECTED_ID, _selectedProfileId.value)
     }

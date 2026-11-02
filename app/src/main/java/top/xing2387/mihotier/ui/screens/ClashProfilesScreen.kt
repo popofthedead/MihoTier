@@ -89,7 +89,7 @@ fun ClashProfilesScreen(
 
     // Refresh repository when entering this screen
     LaunchedEffect(Unit) {
-        ProfileRepository.init(context)
+        ProfileRepository.init()
     }
 
     val coroutineScope = rememberCoroutineScope()
@@ -120,7 +120,7 @@ fun ClashProfilesScreen(
                 },
                 actions = {
                     IconButton(onClick = {
-                        ProfileRepository.init(context)
+                        ProfileRepository.init()
                         val remoteProfiles = profiles.filter { it.url.isNotBlank() }
                         if (remoteProfiles.isEmpty()) {
                             Toast.makeText(context, "列表已刷新", Toast.LENGTH_SHORT).show()
@@ -130,11 +130,10 @@ fun ClashProfilesScreen(
                                 var successCount = 0
                                 var activeUpdated = false
                                 for (prof in remoteProfiles) {
-                                    val res = ConfigManager.downloadAndSaveConfig(context, prof.url, prof.id)
+                                    val res = ConfigManager.downloadAndSaveConfig(prof.url, prof.id)
                                     if (res.isSuccess) {
                                         if (prof.isActive) activeUpdated = true
                                         ProfileRepository.saveProfile(
-                                            context,
                                             prof.copy(lastUpdated = System.currentTimeMillis()),
                                             reloadIfActive = false
                                         )
@@ -199,7 +198,7 @@ fun ClashProfilesScreen(
                     isActive = profile.isActive,
                     onCardClick = {
                         if (!profile.isActive) {
-                            ProfileRepository.setActiveProfile(context, profile.id)
+                            ProfileRepository.setActiveProfile(profile.id)
                             Toast.makeText(context, "已切换配置: ${profile.name}", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -209,10 +208,10 @@ fun ClashProfilesScreen(
                         } else {
                             coroutineScope.launch {
                                 Toast.makeText(context, "正在更新 ${profile.name}...", Toast.LENGTH_SHORT).show()
-                                val result = ConfigManager.downloadAndSaveConfig(context, profile.url, profile.id)
+                                val result = ConfigManager.downloadAndSaveConfig(profile.url, profile.id)
                                 if (result.isSuccess) {
                                     val updated = profile.copy(lastUpdated = System.currentTimeMillis())
-                                    ProfileRepository.saveProfile(context, updated)
+                                    ProfileRepository.saveProfile(updated)
                                     Toast.makeText(context, "更新成功", Toast.LENGTH_SHORT).show()
                                 } else {
                                     Toast.makeText(
@@ -236,7 +235,7 @@ fun ClashProfilesScreen(
                         }
                     },
                     onDeleteClick = {
-                        ProfileRepository.deleteProfile(context, profile.id)
+                        ProfileRepository.deleteProfile(profile.id)
                     }
                 )
             }

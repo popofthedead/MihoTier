@@ -1,7 +1,5 @@
 package top.xing2387.mihotier.core.config
 
-import android.content.Context
-import top.xing2387.mihotier.core.storage.AndroidStorageProvider
 import top.xing2387.mihotier.core.storage.KeyValueStore
 import top.xing2387.mihotier.core.storage.PlatformStorage
 
@@ -20,15 +18,12 @@ data class NetworkSettings(
 object NetworkSettingsRepository {
     private const val PREFS_NAME = "clash_network_settings"
 
-    private fun getStore(context: Context? = null): KeyValueStore {
-        if (context != null && !PlatformStorage.isInitialized()) {
-            PlatformStorage.init(AndroidStorageProvider(context))
-        }
+    private fun getStore(): KeyValueStore {
         return PlatformStorage.getStore(PREFS_NAME)
     }
 
-    fun load(context: Context? = null): NetworkSettings {
-        val store = getStore(context)
+    fun load(): NetworkSettings {
+        val store = getStore()
         return NetworkSettings(
             routeSystemTraffic = store.getBoolean("route_system_traffic", true),
             bypassPrivateNetwork = store.getBoolean("bypass_private_network", true),
@@ -42,8 +37,8 @@ object NetworkSettingsRepository {
         )
     }
 
-    fun save(context: Context? = null, settings: NetworkSettings) {
-        val store = getStore(context)
+    fun save(settings: NetworkSettings) {
+        val store = getStore()
         store.putBoolean("route_system_traffic", settings.routeSystemTraffic)
         store.putBoolean("bypass_private_network", settings.bypassPrivateNetwork)
         store.putBoolean("dns_hijacking", settings.dnsHijacking)

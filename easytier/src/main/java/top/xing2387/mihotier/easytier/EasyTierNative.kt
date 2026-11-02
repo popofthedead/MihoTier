@@ -1,5 +1,8 @@
 package top.xing2387.mihotier.easytier
 
+import top.xing2387.mihotier.core.engine.EasyTierBridge
+import top.xing2387.mihotier.core.engine.EasyTierEngine
+
 /**
  * Interface to pass socket file descriptors back to the VpnService for protection.
  */
@@ -10,10 +13,20 @@ interface SocketProtectCallback {
 /**
  * JNI Wrapper for EasyTier Rust Core (`easytier-core`).
  */
-object EasyTierNative {
+object EasyTierNative : EasyTierEngine {
     init {
-        System.loadLibrary("easytier")
+        try {
+            System.loadLibrary("easytier")
+        } catch (_: Throwable) {
+        }
+        EasyTierBridge.engine = this
     }
+
+    override fun validateConfig(configToml: String): String = nativeValidateConfig(configToml)
+    override fun startEasyTier(configToml: String): Int = nativeStartEasyTier(configToml)
+    override fun stopEasyTier(): Int = nativeStopEasyTier()
+    override fun getLastError(): String = nativeGetLastError()
+    override fun getNodeStatus(): String = nativeGetNodeStatus()
 
     /**
      * Validates an EasyTier TOML configuration string via `easytier_core::config::toml::TomlConfig`.

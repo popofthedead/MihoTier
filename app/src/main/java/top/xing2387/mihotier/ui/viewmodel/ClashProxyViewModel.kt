@@ -175,9 +175,8 @@ class ClashProxyViewModel(application: Application) : AndroidViewModel(applicati
                                 if (body != null) {
                                     val cfgJson = JSONObject(body)
                                     val rawModeStr = cfgJson.optString("mode", "").lowercase()
-                                    val app = getApplication<Application>()
-                                    val modeStr = if (EasyTierRepository.getBridgeRoutingInfo(app).enabled &&
-                                        ConfigManager.getConfiguredClashMode(app) == "global"
+                                    val modeStr = if (EasyTierRepository.getBridgeRoutingInfo().enabled &&
+                                        ConfigManager.getConfiguredClashMode() == "global"
                                     ) {
                                         "global"
                                     } else {
@@ -243,7 +242,7 @@ class ClashProxyViewModel(application: Application) : AndroidViewModel(applicati
                                 // Read YAML config to order groups by their appearance in proxy-groups
                                 val orderedGroupNames = mutableListOf<String>()
                                 val yamlText = try {
-                                    ConfigManager.getConfig(getApplication())
+                                    ConfigManager.getConfig()
                                 } catch (e: Exception) {
                                     ""
                                 }
@@ -406,13 +405,11 @@ class ClashProxyViewModel(application: Application) : AndroidViewModel(applicati
                 ProxyMode.Rule -> "rule"
                 ProxyMode.Unchanged -> return@launch
             }
-            val app = getApplication<Application>()
-            val currentOverrides = OverrideSettingsRepository.load(app)
+            val currentOverrides = OverrideSettingsRepository.load()
             OverrideSettingsRepository.save(
-                app,
                 currentOverrides.copy(enableOverride = true, mode = modeStr)
             )
-            if (EasyTierRepository.getBridgeRoutingInfo(app).enabled) {
+            if (EasyTierRepository.getBridgeRoutingInfo().enabled) {
                 try {
                     CoreEngineBridge.reloadIfRunning()
                     _state.update { it.copy(proxyMode = mode) }

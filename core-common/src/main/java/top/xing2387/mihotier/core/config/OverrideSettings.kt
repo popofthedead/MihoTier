@@ -1,7 +1,5 @@
 package top.xing2387.mihotier.core.config
 
-import android.content.Context
-import top.xing2387.mihotier.core.storage.AndroidStorageProvider
 import top.xing2387.mihotier.core.storage.KeyValueStore
 import top.xing2387.mihotier.core.storage.PlatformStorage
 
@@ -23,15 +21,12 @@ data class OverrideSettings(
 object OverrideSettingsRepository {
     private const val PREFS_NAME = "clash_override_settings"
 
-    private fun getStore(context: Context? = null): KeyValueStore {
-        if (context != null && !PlatformStorage.isInitialized()) {
-            PlatformStorage.init(AndroidStorageProvider(context))
-        }
+    private fun getStore(): KeyValueStore {
         return PlatformStorage.getStore(PREFS_NAME)
     }
 
-    fun load(context: Context? = null): OverrideSettings {
-        val store = getStore(context)
+    fun load(): OverrideSettings {
+        val store = getStore()
         val defaults = OverrideSettings()
         return OverrideSettings(
             enableOverride = store.getBoolean("enable_override", defaults.enableOverride),
@@ -49,8 +44,8 @@ object OverrideSettingsRepository {
         )
     }
 
-    fun save(context: Context? = null, settings: OverrideSettings) {
-        val store = getStore(context)
+    fun save(settings: OverrideSettings) {
+        val store = getStore()
         store.putBoolean("enable_override", settings.enableOverride)
         store.putBoolean("enable_custom_rules", settings.enableCustomRules)
         store.putString("custom_rules", settings.customRules)
