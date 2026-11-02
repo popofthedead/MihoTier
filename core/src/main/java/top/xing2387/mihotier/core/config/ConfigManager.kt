@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import top.xing2387.mihotier.core.storage.AndroidStorageProvider
+import top.xing2387.mihotier.core.storage.PlatformStorage
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -59,8 +61,11 @@ object ConfigManager {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    private fun getConfigDir(context: Context): File {
-        val dir = File(context.filesDir, CONFIG_DIR_NAME)
+    private fun getConfigDir(context: Context? = null): File {
+        if (context != null && !PlatformStorage.isInitialized()) {
+            PlatformStorage.init(AndroidStorageProvider(context))
+        }
+        val dir = File(PlatformStorage.getFilesDir(), CONFIG_DIR_NAME)
         if (!dir.exists()) {
             dir.mkdirs()
         }
@@ -70,7 +75,7 @@ object ConfigManager {
     /**
      * Get the un-overridden raw YAML config and parsed snapshot of the active profile.
      */
-    fun getOriginalConfigSnapshot(context: Context): OriginalConfigSnapshot {
+    fun getOriginalConfigSnapshot(context: Context? = null): OriginalConfigSnapshot {
         ProfileRepository.init(context)
         val activeProfile = ProfileRepository.getActiveProfile()
         var rawYaml = DEFAULT_FALLBACK_YAML
@@ -218,7 +223,7 @@ object ConfigManager {
     /**
      * Get the raw config yaml string for the active profile, with saved OverrideSettings applied.
      */
-    fun getConfig(context: Context): String {
+    fun getConfig(context: Context? = null): String {
         val overrides = OverrideSettingsRepository.load(context)
         return generateOverriddenConfig(context, overrides)
     }
@@ -226,7 +231,7 @@ object ConfigManager {
     /**
      * Get the user's configured Clash mode ("global", "rule", or "direct") before EasyTier rule-mode conversion.
      */
-    fun getConfiguredClashMode(context: Context): String {
+    fun getConfiguredClashMode(context: Context? = null): String {
         ProfileRepository.init(context)
         val overrides = OverrideSettingsRepository.load(context)
         if (overrides.enableOverride && overrides.mode != "Keep" && overrides.mode.isNotBlank()) {
@@ -246,7 +251,7 @@ object ConfigManager {
     /**
      * Generate the overridden YAML string for the active profile using the provided [overrides].
      */
-    fun generateOverriddenConfig(context: Context, overrides: OverrideSettings): String {
+    fun generateOverriddenConfig(context: Context? = null, overrides: OverrideSettings = OverrideSettingsRepository.load(context)): String {
         ProfileRepository.init(context)
         val activeProfile = ProfileRepository.getActiveProfile()
         var yaml = DEFAULT_FALLBACK_YAML
@@ -273,7 +278,7 @@ object ConfigManager {
     }
 
     private fun applyEasyTierBridge(
-        context: Context,
+        context: Context? = null,
         rawYaml: String
     ): String {
         val bridgeInfo = EasyTierRepository.getBridgeRoutingInfo(context)
@@ -620,7 +625,7 @@ object ConfigManager {
     /**
      * Download config from a subscription URL and save it for a specific profile ID.
      */
-    suspend fun downloadAndSaveConfig(context: Context, urlString: String, profileId: String): Result<Unit> {
+    suspend fun downloadAndSaveConfig(urlString: String, profileId: String, context: Context? = null): Result<Unit> {
         return withContext(Dispatchers.IO) {
             try {
                 val request = Request.Builder()
@@ -632,7 +637,7 @@ object ConfigManager {
                     if (response.isSuccessful) {
                         val configText = response.body?.string() ?: ""
                         val processedYaml = SubscriptionParser.parseOrConvert(configText)
-                        saveConfigText(context, processedYaml, profileId)
+                        saveConfigText(processedYaml, profileId, context)
                         Result.success(Unit)
                     } else {
                         Result.failure(Exception("HTTP Error: ${response.code}"))
@@ -644,8 +649,28 @@ object ConfigManager {
         }
     }
 
+    suspend fun downloadAndSaveConfig(context: Context, urlString: String, profileId: String): Result<Unit> {
+        return downloadAndSaveConfig(urlString, profileId, context)
+    }
+
     /**
-     * Copy a local file URI to the config directory for a specific profile ID.
+     * Copy a local file to the config directory for a specific profile ID (useful for desktop).
+     */
+    suspend fun copyConfigFromFile(sourceFile: File, profileId: String, context: Context? = null): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            try {
+                val configText = sourceFile.readText()
+                val processedYaml = SubscriptionParser.parseOrConvert(configText)
+                saveConfigText(processedYaml, profileId, context)
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    /**
+     * Copy a local file URI to the config directory for a specific profile ID (Android ContentResolver).
      */
     suspend fun copyConfigFromUri(context: Context, uri: Uri, profileId: String): Result<Unit> {
         return withContext(Dispatchers.IO) {
@@ -654,7 +679,7 @@ object ConfigManager {
                 if (inputStream != null) {
                     val configText = inputStream.bufferedReader().use { it.readText() }
                     val processedYaml = SubscriptionParser.parseOrConvert(configText)
-                    saveConfigText(context, processedYaml, profileId)
+                    saveConfigText(processedYaml, profileId, context)
                     Result.success(Unit)
                 } else {
                     Result.failure(Exception("Unable to open file URI"))
@@ -665,8 +690,12 @@ object ConfigManager {
         }
     }
 
-    private fun saveConfigText(context: Context, configText: String, profileId: String) {
+    fun saveConfigText(configText: String, profileId: String, context: Context? = null) {
         val file = File(getConfigDir(context), "${profileId}.yaml")
         file.writeText(configText)
+    }
+
+    fun saveConfigText(context: Context, configText: String, profileId: String) {
+        saveConfigText(configText, profileId, context)
     }
 }

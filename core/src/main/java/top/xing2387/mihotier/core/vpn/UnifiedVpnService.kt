@@ -36,6 +36,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import top.xing2387.mihotier.core.engine.CoreEngineBridge
+import top.xing2387.mihotier.core.engine.CoreEngineController
+import top.xing2387.mihotier.core.model.TrafficStats
 import top.xing2387.mihotier.core.R
 import top.xing2387.mihotier.core.config.AppSettingsRepository
 import top.xing2387.mihotier.core.config.BandwidthFormatter
@@ -49,14 +52,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
-class UnifiedVpnService : VpnService(), SocketProtectCallback {
+class UnifiedVpnService : VpnService(), SocketProtectCallback, CoreEngineController {
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private var easyTierVpnInterface: ParcelFileDescriptor? = null
     private val tunMutex = Mutex()
 
     private val _isRunning = MutableStateFlow(false)
-    val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+    override val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
     private fun setRunningState(running: Boolean) {
         _isRunning.value = running
@@ -64,22 +67,10 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
     }
 
     private val _isEasyTierTunActive = MutableStateFlow(false)
-    val isEasyTierTunActive: StateFlow<Boolean> = _isEasyTierTunActive.asStateFlow()
-
-    data class TrafficStats(
-        val upSpeed: Long = 0L,
-        val downSpeed: Long = 0L,
-        val upTotal: Long = 0L,
-        val downTotal: Long = 0L,
-        val easyTierUpSpeed: Long = 0L,
-        val easyTierDownSpeed: Long = 0L,
-        val easyTierUpTotal: Long = 0L,
-        val easyTierDownTotal: Long = 0L,
-        val tick: Long = 0L
-    )
+    override val isEasyTierTunActive: StateFlow<Boolean> = _isEasyTierTunActive.asStateFlow()
 
     private val _trafficStats = MutableStateFlow(TrafficStats())
-    val trafficStats: StateFlow<TrafficStats> = _trafficStats.asStateFlow()
+    override val trafficStats: StateFlow<TrafficStats> = _trafficStats.asStateFlow()
 
     private val notificationManager by lazy {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -127,6 +118,8 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
     override fun onCreate() {
         super.onCreate()
         activeService = this
+        CoreEngineBridge.controller = this
+        CoreEngineBridge.resetTunSignatureHandler = { resetEasyTierTunSignature() }
         Log.i(TAG, "UnifiedVpnService created")
         EasyTierRepository.init(this)
         serviceScope.launch {
@@ -930,6 +923,10 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
         if (activeService == this) {
             activeService = null
         }
+        if (CoreEngineBridge.controller === this) {
+            CoreEngineBridge.controller = null
+            CoreEngineBridge.resetTunSignatureHandler = null
+        }
         setRunningState(false)
         try {
             Mobile.stop()
@@ -940,6 +937,31 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
         }
         cancelNotification()
         serviceScope.cancel()
+    }
+
+    override fun start() {
+        val intent = Intent(this, UnifiedVpnService::class.java).apply {
+            action = ACTION_START_VPN
+        }
+        startService(intent)
+    }
+
+    override fun stop() {
+        val intent = Intent(this, UnifiedVpnService::class.java).apply {
+            action = ACTION_STOP_VPN
+        }
+        startService(intent)
+    }
+
+    override fun reloadIfRunning() {
+        reloadIfRunning(this)
+    }
+
+    override fun syncEasyTierTun() {
+        val intent = Intent(this, UnifiedVpnService::class.java).apply {
+            action = ACTION_SYNC_EASYTIER_TUN
+        }
+        startService(intent)
     }
 
     override fun protect(fd: Int): Boolean {

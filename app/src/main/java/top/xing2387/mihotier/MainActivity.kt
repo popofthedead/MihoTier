@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import top.xing2387.mihotier.core.config.AppSettingsRepository
+import top.xing2387.mihotier.core.model.TrafficStats
 import top.xing2387.mihotier.core.vpn.UnifiedVpnService
 import top.xing2387.mihotier.ui.screens.AppSelectionScreen
 import top.xing2387.mihotier.ui.screens.AppSettingsScreen
@@ -50,7 +51,7 @@ class MainActivity : ComponentActivity() {
     private val _isVpnRunning = MutableStateFlow(false)
     val isVpnRunning = _isVpnRunning.asStateFlow()
 
-    private val _trafficStats = MutableStateFlow(UnifiedVpnService.TrafficStats())
+    private val _trafficStats = MutableStateFlow(TrafficStats())
     val trafficStats = _trafficStats.asStateFlow()
 
     private val connection = object : ServiceConnection {

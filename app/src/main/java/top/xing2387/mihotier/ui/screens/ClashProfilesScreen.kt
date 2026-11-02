@@ -73,7 +73,7 @@ import kotlinx.coroutines.launch
 import top.xing2387.mihotier.core.config.ConfigManager
 import top.xing2387.mihotier.core.config.Profile
 import top.xing2387.mihotier.core.config.ProfileRepository
-import top.xing2387.mihotier.core.vpn.UnifiedVpnService
+import top.xing2387.mihotier.core.engine.CoreEngineBridge
 import top.xing2387.mihotier.ui.theme.AppTheme
 import top.xing2387.mihotier.ui.utils.QrCodeUtils
 import java.io.File
@@ -142,7 +142,7 @@ fun ClashProfilesScreen(
                                     }
                                 }
                                 if (activeUpdated) {
-                                    UnifiedVpnService.reloadIfRunning(context)
+                                    CoreEngineBridge.reloadIfRunning()
                                 }
                                 Toast.makeText(
                                     context,

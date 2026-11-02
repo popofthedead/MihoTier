@@ -81,7 +81,7 @@ import top.xing2387.mihotier.core.config.EasyTierRepository
 import top.xing2387.mihotier.core.config.MetaFeaturesSettingsRepository
 import top.xing2387.mihotier.core.config.OverrideSettingsRepository
 import top.xing2387.mihotier.core.config.ProfileRepository
-import top.xing2387.mihotier.core.vpn.UnifiedVpnService
+import top.xing2387.mihotier.core.model.TrafficStats
 import top.xing2387.mihotier.ui.theme.AppTheme
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -89,7 +89,7 @@ import java.util.concurrent.TimeUnit
 @Composable
 fun AppSelectionScreen(
     isRunning: Boolean = false,
-    trafficStats: UnifiedVpnService.TrafficStats = UnifiedVpnService.TrafficStats(),
+    trafficStats: TrafficStats = TrafficStats(),
     onToggleVpn: () -> Unit = {},
     onNavigateToClash: () -> Unit,
     onNavigateToEasyTier: () -> Unit,

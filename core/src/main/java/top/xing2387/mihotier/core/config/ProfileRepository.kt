@@ -6,7 +6,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import top.xing2387.mihotier.core.vpn.UnifiedVpnService
+import top.xing2387.mihotier.core.engine.CoreEngineBridge
+import top.xing2387.mihotier.core.storage.AndroidStorageProvider
+import top.xing2387.mihotier.core.storage.PlatformStorage
 import java.io.File
 
 data class Profile(
@@ -24,8 +26,15 @@ object ProfileRepository {
     private val _profiles = MutableStateFlow<List<Profile>>(emptyList())
     val profiles: StateFlow<List<Profile>> = _profiles.asStateFlow()
 
-    fun init(context: Context) {
-        val file = File(context.filesDir, PROFILES_FILE)
+    private fun ensureStorage(context: Context? = null) {
+        if (context != null && !PlatformStorage.isInitialized()) {
+            PlatformStorage.init(AndroidStorageProvider(context))
+        }
+    }
+
+    fun init(context: Context? = null) {
+        ensureStorage(context)
+        val file = File(PlatformStorage.getFilesDir(), PROFILES_FILE)
         if (file.exists()) {
             try {
                 val jsonText = file.readText()
@@ -49,12 +58,11 @@ object ProfileRepository {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
-        } else {
-            // Default active profile?
         }
     }
 
-    fun saveProfile(context: Context, profile: Profile, reloadIfActive: Boolean = true) {
+    fun saveProfile(context: Context? = null, profile: Profile, reloadIfActive: Boolean = true) {
+        ensureStorage(context)
         val currentList = _profiles.value.toMutableList()
         val index = currentList.indexOfFirst { it.id == profile.id }
         if (index != -1) {
@@ -73,21 +81,23 @@ object ProfileRepository {
         }
         
         _profiles.value = currentList
-        persist(context, currentList)
+        persist(currentList)
 
         if (profile.isActive && reloadIfActive) {
-            UnifiedVpnService.reloadIfRunning(context)
+            CoreEngineBridge.reloadIfRunning()
         }
     }
 
-    fun deleteProfile(context: Context, id: String) {
+    fun deleteProfile(context: Context? = null, id: String) {
+        ensureStorage(context)
         val currentList = _profiles.value.toMutableList()
         currentList.removeAll { it.id == id }
         _profiles.value = currentList
-        persist(context, currentList)
+        persist(currentList)
     }
 
-    fun setActiveProfile(context: Context, id: String) {
+    fun setActiveProfile(context: Context? = null, id: String) {
+        ensureStorage(context)
         val currentActiveId = getActiveProfile()?.id
         if (currentActiveId == id) return
 
@@ -95,9 +105,9 @@ object ProfileRepository {
             it.copy(isActive = it.id == id)
         }
         _profiles.value = currentList
-        persist(context, currentList)
+        persist(currentList)
 
-        UnifiedVpnService.reloadIfRunning(context)
+        CoreEngineBridge.reloadIfRunning()
     }
 
     fun getActiveProfile(): Profile? {
@@ -108,7 +118,7 @@ object ProfileRepository {
         return _profiles.value.find { it.id == id }
     }
 
-    private fun persist(context: Context, list: List<Profile>) {
+    private fun persist(list: List<Profile>) {
         try {
             val jsonArray = JSONArray()
             list.forEach { p ->
@@ -122,7 +132,7 @@ object ProfileRepository {
                 obj.put("isActive", p.isActive)
                 jsonArray.put(obj)
             }
-            val file = File(context.filesDir, PROFILES_FILE)
+            val file = File(PlatformStorage.getFilesDir(), PROFILES_FILE)
             file.writeText(jsonArray.toString())
         } catch (e: Exception) {
             e.printStackTrace()

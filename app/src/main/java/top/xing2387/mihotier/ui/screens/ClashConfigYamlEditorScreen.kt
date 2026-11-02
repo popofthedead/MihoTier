@@ -94,7 +94,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xing2387.mihotier.core.config.ProfileRepository
-import top.xing2387.mihotier.core.vpn.UnifiedVpnService
+import top.xing2387.mihotier.core.engine.CoreEngineBridge
 import top.xing2387.mihotier.ui.theme.AppTheme
 import top.xing2387.mihotier.ui.theme.appTextFieldColors
 import java.io.File
@@ -282,7 +282,7 @@ fun ClashConfigYamlEditorScreen(
             charCount = currentText.length
             val active = ProfileRepository.getActiveProfile()
             if (active != null && configFile.name == "${active.id}.yaml") {
-                UnifiedVpnService.reloadIfRunning(context)
+                CoreEngineBridge.reloadIfRunning()
             }
             if (showToast) {
                 Toast.makeText(context, "配置文件已保存", Toast.LENGTH_SHORT).show()

@@ -23,7 +23,7 @@ import top.xing2387.mihotier.core.config.ConfigManager
 import top.xing2387.mihotier.core.config.EasyTierRepository
 import top.xing2387.mihotier.core.config.OverrideSettingsRepository
 import top.xing2387.mihotier.core.config.ProfileRepository
-import top.xing2387.mihotier.core.vpn.UnifiedVpnService
+import top.xing2387.mihotier.core.engine.CoreEngineBridge
 import top.xing2387.mihotier.ui.screens.ProxyMode
 import top.xing2387.mihotier.ui.screens.ProxyNode
 import top.xing2387.mihotier.ui.screens.SortOrder
@@ -414,10 +414,7 @@ class ClashProxyViewModel(application: Application) : AndroidViewModel(applicati
             )
             if (EasyTierRepository.getBridgeRoutingInfo(app).enabled) {
                 try {
-                    val intent = Intent(app, UnifiedVpnService::class.java).apply {
-                        action = UnifiedVpnService.ACTION_RESTART_VPN
-                    }
-                    app.startService(intent)
+                    CoreEngineBridge.reloadIfRunning()
                     _state.update { it.copy(proxyMode = mode) }
                 } catch (e: Exception) {
                     _state.update { it.copy(error = "Failed to switch mode: ${e.message}") }

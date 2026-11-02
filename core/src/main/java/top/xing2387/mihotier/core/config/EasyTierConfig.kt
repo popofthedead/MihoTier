@@ -1,7 +1,6 @@
 package top.xing2387.mihotier.core.config
 
 import android.content.Context
-import android.content.Intent
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +14,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import top.xing2387.mihotier.core.vpn.UnifiedVpnService
+import top.xing2387.mihotier.core.engine.CoreEngineBridge
+import top.xing2387.mihotier.core.storage.AndroidStorageProvider
+import top.xing2387.mihotier.core.storage.KeyValueStore
+import top.xing2387.mihotier.core.storage.PlatformStorage
 import top.xing2387.mihotier.easytier.EasyTierNative
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -294,19 +296,31 @@ object EasyTierRepository {
     @Volatile
     private var lastTxTotalBytes: Long = 0L
 
-    fun init(context: Context) {
-        appContext = context.applicationContext
+    private fun getStore(context: Context? = null): KeyValueStore {
+        if (context != null) {
+            appContext = context.applicationContext
+            if (!PlatformStorage.isInitialized()) {
+                PlatformStorage.init(AndroidStorageProvider(context))
+            }
+        }
+        return PlatformStorage.getStore(PREFS_NAME)
+    }
+
+    fun init(context: Context? = null) {
+        if (context != null) {
+            appContext = context.applicationContext
+        }
         if (initialized && _profiles.value.isNotEmpty()) return
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_PROFILES_JSON, null)
+        val store = getStore(context)
+        val raw = store.getString(KEY_PROFILES_JSON, null)
         val loaded = if (!raw.isNullOrBlank()) {
             parseProfilesJson(raw)
         } else {
             emptyList()
         }
 
-        val migratedListenersFlag = prefs.getBoolean(KEY_MIGRATED_EPHEMERAL_LISTENERS, false)
-        val migratedDefaultsV2Flag = prefs.getBoolean(KEY_MIGRATED_DEFAULTS_V2, false)
+        val migratedListenersFlag = store.getBoolean(KEY_MIGRATED_EPHEMERAL_LISTENERS, false)
+        val migratedDefaultsV2Flag = store.getBoolean(KEY_MIGRATED_DEFAULTS_V2, false)
         var migratedAny = false
         val finalProfiles = loaded.ifEmpty {
             listOf(
@@ -345,7 +359,7 @@ object EasyTierRepository {
         }
 
         _profiles.value = finalProfiles
-        val savedSelected = prefs.getString(KEY_SELECTED_ID, null)
+        val savedSelected = store.getString(KEY_SELECTED_ID, null)
         _selectedProfileId.value = if (finalProfiles.any { it.id == savedSelected }) {
             savedSelected!!
         } else {
@@ -356,10 +370,8 @@ object EasyTierRepository {
             saveToPrefs(context)
         }
         if (!migratedListenersFlag || !migratedDefaultsV2Flag) {
-            prefs.edit()
-                .putBoolean(KEY_MIGRATED_EPHEMERAL_LISTENERS, true)
-                .putBoolean(KEY_MIGRATED_DEFAULTS_V2, true)
-                .apply()
+            store.putBoolean(KEY_MIGRATED_EPHEMERAL_LISTENERS, true)
+            store.putBoolean(KEY_MIGRATED_DEFAULTS_V2, true)
         }
         initialized = true
         refreshRuntimeStatus()
@@ -381,22 +393,23 @@ object EasyTierRepository {
         }
     }
 
-    fun selectProfile(context: Context, id: String) {
+    fun selectProfile(context: Context? = null, id: String) {
         if (_profiles.value.any { it.id == id }) {
             _selectedProfileId.value = id
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_SELECTED_ID, id)
-                .apply()
+            getStore(context).putString(KEY_SELECTED_ID, id)
         }
     }
 
-    fun createProfile(context: Context, name: String): EasyTierNetworkProfile {
+    fun selectProfile(id: String) {
+        selectProfile(null, id)
+    }
+
+    fun createProfile(context: Context? = null, name: String): EasyTierNetworkProfile {
         val cleanName = name.trim().ifEmpty { "easytier-${_profiles.value.size + 1}" }
         val newProfile = EasyTierNetworkProfile(
             id = UUID.randomUUID().toString(),
             instanceName = cleanName,
-            hostname = "MihoTier-Android",
+            hostname = "MihoTier-Node",
             dhcp = true,
             virtualIpv4 = "",
             networkLength = 24,
@@ -411,12 +424,16 @@ object EasyTierRepository {
         return newProfile
     }
 
-    fun updateProfile(context: Context, updated: EasyTierNetworkProfile) {
+    fun createProfile(name: String): EasyTierNetworkProfile = createProfile(null, name)
+
+    fun updateProfile(context: Context? = null, updated: EasyTierNetworkProfile) {
         _profiles.value = _profiles.value.map { if (it.id == updated.id) updated else it }
         saveToPrefs(context)
     }
 
-    fun deleteProfile(context: Context, id: String): Boolean {
+    fun updateProfile(updated: EasyTierNetworkProfile) = updateProfile(null, updated)
+
+    fun deleteProfile(context: Context? = null, id: String): Boolean {
         if (_profiles.value.size <= 1) return false
         if (_runtimeState.value.isRunning && _runtimeState.value.runningProfileId == id) {
             stopNetwork()
@@ -429,6 +446,8 @@ object EasyTierRepository {
         saveToPrefs(context)
         return true
     }
+
+    fun deleteProfile(id: String): Boolean = deleteProfile(null, id)
 
     fun isValidIpv4(ip: String): Boolean {
         val trimmed = ip.trim().substringBefore("/")
@@ -505,8 +524,10 @@ object EasyTierRepository {
         }
     }
 
-    fun startNetwork(context: Context, profile: EasyTierNetworkProfile): Result<Unit> {
-        appContext = context.applicationContext
+    fun startNetwork(context: Context? = null, profile: EasyTierNetworkProfile): Result<Unit> {
+        if (context != null) {
+            appContext = context.applicationContext
+        }
         updateProfile(context, profile)
 
         val validationError = validateProfile(profile)
@@ -525,7 +546,7 @@ object EasyTierRepository {
             }
         }
 
-        UnifiedVpnService.resetEasyTierTunSignature()
+        CoreEngineBridge.resetEasyTierTunSignature()
 
         val toml = profile.toTomlString()
         val code = try {
@@ -574,10 +595,7 @@ object EasyTierRepository {
         refreshRuntimeStatus(profile)
         startStatusPolling()
         try {
-            val intent = Intent(context, UnifiedVpnService::class.java).apply {
-                action = UnifiedVpnService.ACTION_SYNC_EASYTIER_TUN
-            }
-            context.startService(intent)
+            CoreEngineBridge.syncEasyTierTun()
         } catch (_: Throwable) {
         }
         return Result.success(Unit)
@@ -591,7 +609,7 @@ object EasyTierRepository {
             lastRxTotalBytes = 0L
             lastTxTotalBytes = 0L
             _runningProfile.value = null
-            UnifiedVpnService.resetEasyTierTunSignature()
+            CoreEngineBridge.resetEasyTierTunSignature()
             EasyTierNative.nativeStopEasyTier()
             val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
             val remainingLogs = synchronized(historicalLogs) {
@@ -604,14 +622,9 @@ object EasyTierRepository {
                 runningProfileId = null,
                 eventLogs = remainingLogs
             )
-            appContext?.let { ctx ->
-                try {
-                    val intent = Intent(ctx, UnifiedVpnService::class.java).apply {
-                        action = UnifiedVpnService.ACTION_SYNC_EASYTIER_TUN
-                    }
-                    ctx.startService(intent)
-                } catch (_: Throwable) {
-                }
+            try {
+                CoreEngineBridge.syncEasyTierTun()
+            } catch (_: Throwable) {
             }
             Result.success(Unit)
         } catch (e: Throwable) {
@@ -751,27 +764,23 @@ object EasyTierRepository {
             }
 
             // Persist discovered virtual IPv4 and proxy CIDRs for immediate VPN routing on startup
-            appContext?.let { ctx ->
-                val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val editor = prefs.edit()
-                var changed = false
+            try {
+                val store = getStore()
                 if (normalizeToNetworkCidr(rawIpv4) != null) {
                     val profileKey = if (profile != null) "${KEY_LAST_ALLOCATED_IPV4}_${profile.id}" else KEY_LAST_ALLOCATED_IPV4
-                    if (prefs.getString(profileKey, null) != rawIpv4) {
-                        editor.putString(profileKey, rawIpv4)
-                        editor.putString(KEY_LAST_ALLOCATED_IPV4, rawIpv4)
-                        changed = true
+                    if (store.getString(profileKey, null) != rawIpv4) {
+                        store.putString(profileKey, rawIpv4)
+                        store.putString(KEY_LAST_ALLOCATED_IPV4, rawIpv4)
                     }
                 }
                 val discoveredProxyCidrs = routeItems.flatMap { it.proxyCidrs }.distinct()
                 if (discoveredProxyCidrs.isNotEmpty()) {
                     val joined = discoveredProxyCidrs.joinToString(",")
-                    if (prefs.getString(KEY_LAST_PROXY_CIDRS, null) != joined) {
-                        editor.putString(KEY_LAST_PROXY_CIDRS, joined)
-                        changed = true
+                    if (store.getString(KEY_LAST_PROXY_CIDRS, null) != joined) {
+                        store.putString(KEY_LAST_PROXY_CIDRS, joined)
                     }
                 }
-                if (changed) editor.apply()
+            } catch (_: Throwable) {
             }
 
             val eventsArray = json.optJSONArray("events") ?: JSONArray()
@@ -844,7 +853,7 @@ object EasyTierRepository {
      * Compute active EasyTier SOCKS5 port and normalized virtual LAN / subnet proxy CIDRs
      * so Mihomo and UnifiedVpnService can automatically route EasyTier traffic.
      */
-    fun getBridgeRoutingInfo(context: Context): EasyTierBridgeRoutingInfo {
+    fun getBridgeRoutingInfo(context: Context? = null): EasyTierBridgeRoutingInfo {
         init(context)
         val state = _runtimeState.value
         val profile = _profiles.value.find { it.id == state.runningProfileId }
@@ -859,7 +868,7 @@ object EasyTierRepository {
         val enabled = state.isRunning && (profile?.socks5Enabled != false) && (socks5Port in 1..65535)
 
         val cidrs = LinkedHashSet<Pair<String, Int>>()
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val store = getStore(context)
 
         // 1. Live allocated IPv4 (DHCP or static)
         normalizeToNetworkCidr(state.allocatedIpv4, defaultPrefix = profile?.networkLength ?: 24)?.let {
@@ -884,7 +893,7 @@ object EasyTierRepository {
             }
         } else {
             val profileKey = if (profile != null) "${KEY_LAST_ALLOCATED_IPV4}_${profile.id}" else KEY_LAST_ALLOCATED_IPV4
-            val savedDhcpIp = prefs.getString(profileKey, null) ?: prefs.getString(KEY_LAST_ALLOCATED_IPV4, null)
+            val savedDhcpIp = store.getString(profileKey, null) ?: store.getString(KEY_LAST_ALLOCATED_IPV4, null)
             if (!savedDhcpIp.isNullOrBlank()) {
                 normalizeToNetworkCidr(savedDhcpIp)?.let { cidrs.add(it) }
             }
@@ -894,7 +903,7 @@ object EasyTierRepository {
         profile?.proxyCidrs?.forEach { proxyCidr ->
             normalizeToNetworkCidr(proxyCidr, defaultPrefix = 24)?.let { cidrs.add(it) }
         }
-        prefs.getString(KEY_LAST_PROXY_CIDRS, null)
+        store.getString(KEY_LAST_PROXY_CIDRS, null)
             ?.split(",")
             ?.filter { it.isNotBlank() }
             ?.forEach { proxyCidr ->
@@ -1056,7 +1065,7 @@ object EasyTierRepository {
         }
     }
 
-    private fun saveToPrefs(context: Context) {
+    private fun saveToPrefs(context: Context? = null) {
         val arr = JSONArray()
         _profiles.value.forEach { p ->
             val obj = JSONObject().apply {
@@ -1107,11 +1116,9 @@ object EasyTierRepository {
             arr.put(obj)
         }
 
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_PROFILES_JSON, arr.toString())
-            .putString(KEY_SELECTED_ID, _selectedProfileId.value)
-            .apply()
+        val store = getStore(context)
+        store.putString(KEY_PROFILES_JSON, arr.toString())
+        store.putString(KEY_SELECTED_ID, _selectedProfileId.value)
     }
 
     private fun parseProfilesJson(raw: String): List<EasyTierNetworkProfile> {

@@ -1,6 +1,9 @@
 package top.xing2387.mihotier.core.config
 
 import android.content.Context
+import top.xing2387.mihotier.core.storage.AndroidStorageProvider
+import top.xing2387.mihotier.core.storage.KeyValueStore
+import top.xing2387.mihotier.core.storage.PlatformStorage
 
 data class OverrideSettings(
     val enableOverride: Boolean = true,
@@ -20,40 +23,45 @@ data class OverrideSettings(
 object OverrideSettingsRepository {
     private const val PREFS_NAME = "clash_override_settings"
 
-    fun load(context: Context): OverrideSettings {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private fun getStore(context: Context? = null): KeyValueStore {
+        if (context != null && !PlatformStorage.isInitialized()) {
+            PlatformStorage.init(AndroidStorageProvider(context))
+        }
+        return PlatformStorage.getStore(PREFS_NAME)
+    }
+
+    fun load(context: Context? = null): OverrideSettings {
+        val store = getStore(context)
         val defaults = OverrideSettings()
         return OverrideSettings(
-            enableOverride = prefs.getBoolean("enable_override", defaults.enableOverride),
-            enableCustomRules = prefs.getBoolean("enable_custom_rules", defaults.enableCustomRules),
-            customRules = prefs.getString("custom_rules", defaults.customRules) ?: defaults.customRules,
-            enableCustomHosts = prefs.getBoolean("enable_custom_hosts", defaults.enableCustomHosts),
-            customHosts = prefs.getString("custom_hosts", defaults.customHosts) ?: defaults.customHosts,
-            mixedPort = prefs.getString("mixed_port", defaults.mixedPort) ?: defaults.mixedPort,
-            mode = prefs.getString("mode", defaults.mode) ?: defaults.mode,
-            allowLan = prefs.getString("allow_lan", defaults.allowLan) ?: defaults.allowLan,
-            ipv6 = prefs.getString("ipv6", defaults.ipv6) ?: defaults.ipv6,
-            logLevel = prefs.getString("log_level", defaults.logLevel) ?: defaults.logLevel,
-            overrideDns = prefs.getBoolean("override_dns", defaults.overrideDns),
-            nameservers = prefs.getString("nameservers", defaults.nameservers) ?: defaults.nameservers
+            enableOverride = store.getBoolean("enable_override", defaults.enableOverride),
+            enableCustomRules = store.getBoolean("enable_custom_rules", defaults.enableCustomRules),
+            customRules = store.getString("custom_rules", defaults.customRules) ?: defaults.customRules,
+            enableCustomHosts = store.getBoolean("enable_custom_hosts", defaults.enableCustomHosts),
+            customHosts = store.getString("custom_hosts", defaults.customHosts) ?: defaults.customHosts,
+            mixedPort = store.getString("mixed_port", defaults.mixedPort) ?: defaults.mixedPort,
+            mode = store.getString("mode", defaults.mode) ?: defaults.mode,
+            allowLan = store.getString("allow_lan", defaults.allowLan) ?: defaults.allowLan,
+            ipv6 = store.getString("ipv6", defaults.ipv6) ?: defaults.ipv6,
+            logLevel = store.getString("log_level", defaults.logLevel) ?: defaults.logLevel,
+            overrideDns = store.getBoolean("override_dns", defaults.overrideDns),
+            nameservers = store.getString("nameservers", defaults.nameservers) ?: defaults.nameservers
         )
     }
 
-    fun save(context: Context, settings: OverrideSettings) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putBoolean("enable_override", settings.enableOverride)
-            .putBoolean("enable_custom_rules", settings.enableCustomRules)
-            .putString("custom_rules", settings.customRules)
-            .putBoolean("enable_custom_hosts", settings.enableCustomHosts)
-            .putString("custom_hosts", settings.customHosts)
-            .putString("mixed_port", settings.mixedPort)
-            .putString("mode", settings.mode)
-            .putString("allow_lan", settings.allowLan)
-            .putString("ipv6", settings.ipv6)
-            .putString("log_level", settings.logLevel)
-            .putBoolean("override_dns", settings.overrideDns)
-            .putString("nameservers", settings.nameservers)
-            .apply()
+    fun save(context: Context? = null, settings: OverrideSettings) {
+        val store = getStore(context)
+        store.putBoolean("enable_override", settings.enableOverride)
+        store.putBoolean("enable_custom_rules", settings.enableCustomRules)
+        store.putString("custom_rules", settings.customRules)
+        store.putBoolean("enable_custom_hosts", settings.enableCustomHosts)
+        store.putString("custom_hosts", settings.customHosts)
+        store.putString("mixed_port", settings.mixedPort)
+        store.putString("mode", settings.mode)
+        store.putString("allow_lan", settings.allowLan)
+        store.putString("ipv6", settings.ipv6)
+        store.putString("log_level", settings.logLevel)
+        store.putBoolean("override_dns", settings.overrideDns)
+        store.putString("nameservers", settings.nameservers)
     }
 }

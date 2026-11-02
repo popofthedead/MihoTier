@@ -94,7 +94,7 @@ import top.xing2387.mihotier.core.config.ConfigManager
 import top.xing2387.mihotier.core.config.EasyTierRepository
 import top.xing2387.mihotier.core.config.OverrideSettingsRepository
 import top.xing2387.mihotier.core.config.ProfileRepository
-import top.xing2387.mihotier.core.vpn.UnifiedVpnService
+import top.xing2387.mihotier.core.model.TrafficStats
 import top.xing2387.mihotier.ui.theme.AppTheme
 import java.net.URLEncoder
 import java.util.Locale
@@ -110,7 +110,7 @@ fun ClashMainScreen(
     onNavigateToConnections: () -> Unit = {},
     onNavigateToLogs: () -> Unit = {},
     isRunning: Boolean = false,
-    trafficStats: UnifiedVpnService.TrafficStats = UnifiedVpnService.TrafficStats(),
+    trafficStats: TrafficStats = TrafficStats(),
     onToggleVpn: () -> Unit = {},
     onRestartVpn: () -> Unit = {}
 ) {
