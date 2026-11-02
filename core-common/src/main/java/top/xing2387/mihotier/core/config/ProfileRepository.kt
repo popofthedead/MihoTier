@@ -13,7 +13,7 @@ data class Profile(
     val id: String,
     val name: String,
     val url: String,
-    val autoUpdate: String, // "Disabled", "Every Startup"
+    val autoUpdate: String = "Disabled", // "Disabled", "Every Startup"
     val localFilePath: String? = null,
     val lastUpdated: Long = System.currentTimeMillis(),
     val isActive: Boolean = false

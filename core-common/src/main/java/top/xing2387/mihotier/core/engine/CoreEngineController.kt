@@ -40,6 +40,18 @@ object CoreEngineBridge {
     val isEasyTierTunActive: StateFlow<Boolean>
         get() = controller?.isEasyTierTunActive ?: _fallbackTunActive.asStateFlow()
 
+    fun start() {
+        controller?.start()
+    }
+
+    fun stop() {
+        controller?.stop()
+    }
+
+    fun toggle() {
+        if (isRunning.value) stop() else start()
+    }
+
     fun reloadIfRunning() {
         controller?.reloadIfRunning()
     }

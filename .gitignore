@@ -4,6 +4,7 @@
 build/
 **/build/
 /captures/
+/bin/
 .externalNativeBuild/
 .cxx/
 .kotlin/
