@@ -404,7 +404,7 @@ fun ClashProfilesScreen(
                                         color = AppTheme.colors.textPrimary
                                     )
                                     Text(
-                                        text = "展示订阅链接二维码，方便扫码导入",
+                                        text = "订阅链接二维码",
                                         fontSize = 12.sp,
                                         color = AppTheme.colors.textSecondary
                                     )

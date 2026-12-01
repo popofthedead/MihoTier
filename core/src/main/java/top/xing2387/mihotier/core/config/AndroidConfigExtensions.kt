@@ -59,10 +59,43 @@ fun EasyTierRepository.getBridgeRoutingInfo(context: Context): EasyTierBridgeRou
 fun EasyTierRepository.getStandaloneTunConfig(context: Context): EasyTierStandaloneTunConfig = getStandaloneTunConfig()
 
 // --- ConfigManager ---
-fun ConfigManager.getConfig(context: Context): String = getConfig()
+fun ConfigManager.getConfig(context: Context): String {
+    val romSupported = top.xing2387.mihotier.core.util.RomFeatureDetector.isCloneProfileVpnSupported()
+    val netSettings = NetworkSettingsRepository.load()
+    val cloneUsers = if (romSupported) top.xing2387.mihotier.core.util.UserAppCatalog.detectCloneUserIds(context) else emptyList()
+    val deferMain = romSupported && netSettings.enableMultiUserRouting && netSettings.accessControlMode != "Allow all apps"
+    val uidMap = if (romSupported && netSettings.enableMultiUserRouting) {
+        top.xing2387.mihotier.core.util.UserAppCatalog.collectAppUidMap(context)
+    } else {
+        emptyMap()
+    }
+    return generateOverriddenConfig(
+        overrides = OverrideSettingsRepository.load(),
+        allowMultiUserRouting = romSupported,
+        appUidMap = uidMap,
+        detectedCloneUserIds = cloneUsers,
+        deferMainAccessControlToMihomo = deferMain
+    )
+}
 fun ConfigManager.getConfiguredClashMode(context: Context): String = getConfiguredClashMode()
-fun ConfigManager.generateOverriddenConfig(context: Context, overrides: OverrideSettings): String =
-    generateOverriddenConfig(overrides)
+fun ConfigManager.generateOverriddenConfig(context: Context, overrides: OverrideSettings): String {
+    val romSupported = top.xing2387.mihotier.core.util.RomFeatureDetector.isCloneProfileVpnSupported()
+    val netSettings = NetworkSettingsRepository.load()
+    val cloneUsers = if (romSupported) top.xing2387.mihotier.core.util.UserAppCatalog.detectCloneUserIds(context) else emptyList()
+    val deferMain = romSupported && netSettings.enableMultiUserRouting && netSettings.accessControlMode != "Allow all apps"
+    val uidMap = if (romSupported && netSettings.enableMultiUserRouting) {
+        top.xing2387.mihotier.core.util.UserAppCatalog.collectAppUidMap(context)
+    } else {
+        emptyMap()
+    }
+    return generateOverriddenConfig(
+        overrides = overrides,
+        allowMultiUserRouting = romSupported,
+        appUidMap = uidMap,
+        detectedCloneUserIds = cloneUsers,
+        deferMainAccessControlToMihomo = deferMain
+    )
+}
 suspend fun ConfigManager.downloadAndSaveConfig(context: Context, urlString: String, profileId: String): Result<Unit> =
     downloadAndSaveConfig(urlString, profileId)
 fun ConfigManager.saveConfigText(context: Context, configText: String, profileId: String) =

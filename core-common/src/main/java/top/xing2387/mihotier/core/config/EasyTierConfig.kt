@@ -627,7 +627,7 @@ object EasyTierRepository {
             val json = JSONObject(statusJsonStr)
             val running = json.optBoolean("running", false)
             if (!running) {
-                lastTrafficSampleTimeMs = 0L
+                lastTrafficSampleTimeMs = 0
                 lastRxTotalBytes = 0L
                 lastTxTotalBytes = 0L
                 val err = json.optString("error_msg", "")

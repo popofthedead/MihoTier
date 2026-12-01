@@ -244,7 +244,13 @@ object ConfigManager {
     /**
      * Generate the overridden YAML string for the active profile using the provided [overrides].
      */
-    fun generateOverriddenConfig(overrides: OverrideSettings = OverrideSettingsRepository.load()): String {
+    fun generateOverriddenConfig(
+        overrides: OverrideSettings = OverrideSettingsRepository.load(),
+        allowMultiUserRouting: Boolean = true,
+        appUidMap: Map<String, Int> = emptyMap(),
+        detectedCloneUserIds: List<Int> = emptyList(),
+        deferMainAccessControlToMihomo: Boolean = false
+    ): String {
         ProfileRepository.init()
         val activeProfile = ProfileRepository.getActiveProfile()
         var yaml = DEFAULT_FALLBACK_YAML
@@ -265,7 +271,233 @@ object ConfigManager {
             yaml = applyMetaFeatures(yaml, meta)
         }
 
+        if (allowMultiUserRouting) {
+            yaml = applyMultiUserPolicies(
+                rawYaml = yaml,
+                settings = NetworkSettingsRepository.load(),
+                appUidMap = appUidMap,
+                detectedCloneUserIds = detectedCloneUserIds,
+                deferMainAccessControlToMihomo = deferMainAccessControlToMihomo
+            )
+        }
         yaml = applyEasyTierBridge(yaml)
+
+        return yaml
+    }
+
+    /**
+     * Extract available proxy-group and proxy node names from the active profile YAML
+     * so UI selectors can offer valid routing targets for clone users.
+     */
+    fun getAvailableProxyTargets(): Pair<List<String>, List<String>> {
+        ProfileRepository.init()
+        val activeProfile = ProfileRepository.getActiveProfile() ?: return emptyList<String>() to emptyList()
+        val file = File(getConfigDir(), "${activeProfile.id}.yaml")
+        if (!file.exists()) return emptyList<String>() to emptyList()
+        val rawYaml = file.readText()
+        val groups = extractSequenceItemNames(extractTopLevelBlock(rawYaml, "proxy-groups"))
+        val nodes = extractSequenceItemNames(extractTopLevelBlock(rawYaml, "proxies"))
+        return groups to nodes
+    }
+
+    private fun extractSequenceItemNames(blockYaml: String): List<String> {
+        if (blockYaml.isBlank()) return emptyList()
+        val names = LinkedHashSet<String>()
+        val inlineNameRegex = Regex("""(?:^|[{\s,])name\s*:\s*("([^"]+)"|'([^']+)'|([^,}\n#]+))""")
+        for (line in blockYaml.lines().drop(1)) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val match = inlineNameRegex.find(trimmed) ?: continue
+            val rawName = (match.groupValues[2].ifEmpty { match.groupValues[3] }.ifEmpty { match.groupValues[4] }).trim()
+            if (rawName.isNotEmpty()) {
+                names.add(rawName)
+            }
+        }
+        return names.toList()
+    }
+
+    private fun quoteYamlString(value: String): String {
+        val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+        return "\"$escaped\""
+    }
+
+    private fun buildComplementUidRangeSpec(startUid: Long, endUid: Long, excludedUids: List<Long>): String? {
+        val sorted = excludedUids.filter { it in startUid..endUid }.distinct().sorted()
+        if (sorted.isEmpty()) return "$startUid-$endUid"
+        val parts = mutableListOf<String>()
+        var cursor = startUid
+        for (uid in sorted) {
+            if (cursor < uid) {
+                parts.add(if (cursor == uid - 1L) "$cursor" else "$cursor-${uid - 1L}")
+            }
+            cursor = uid + 1L
+        }
+        if (cursor <= endUid) {
+            parts.add(if (cursor == endUid) "$cursor" else "$cursor-$endUid")
+        }
+        return if (parts.isEmpty()) null else parts.joinToString("/")
+    }
+
+    private fun applyMultiUserPolicies(
+        rawYaml: String,
+        settings: NetworkSettings,
+        appUidMap: Map<String, Int>,
+        detectedCloneUserIds: List<Int>,
+        deferMainAccessControlToMihomo: Boolean
+    ): String {
+        if (!settings.enableMultiUserRouting) return rawYaml
+
+        val policyByUser = settings.userNetworkPolicies
+            .filter { it.userId > 0 }
+            .associateBy { it.userId }
+
+        val mainSelectedPkgs = LinkedHashSet<String>()
+        val cloneSelectedPkgsByUser = LinkedHashMap<Int, LinkedHashSet<String>>()
+        for (entry in settings.accessControlPackages) {
+            val (userId, pkg) = UserSelectionKey.parseKey(entry)
+            if (userId <= 0) {
+                mainSelectedPkgs.add(pkg)
+            } else {
+                cloneSelectedPkgsByUser.getOrPut(userId) { LinkedHashSet() }.add(pkg)
+            }
+        }
+
+        val managedCloneUserIds = (detectedCloneUserIds + policyByUser.keys + cloneSelectedPkgsByUser.keys)
+            .filter { it > 0 }
+            .distinct()
+            .sorted()
+
+        val cloneMode = settings.cloneAccessControlMode
+        val needsCloneAppFilter = cloneMode != "Allow all apps"
+        val needsMainAppFilter = deferMainAccessControlToMihomo && settings.accessControlMode != "Allow all apps"
+        val hasAnyActiveUserPolicy = managedCloneUserIds.any { uidUser ->
+            val mode = policyByUser[uidUser]?.mode ?: UserNetworkPolicy.POLICY_FOLLOW
+            mode != UserNetworkPolicy.POLICY_FOLLOW
+        }
+
+        if (!hasAnyActiveUserPolicy && !(needsCloneAppFilter && managedCloneUserIds.isNotEmpty()) && !needsMainAppFilter) {
+            return rawYaml
+        }
+
+        var yaml = rawYaml
+
+        // UID rules require process/UID resolution to be enabled (not 'off').
+        val offProcessRegex = Regex("""(?m)^find-process-mode\s*:\s*off\s*(?:#.*)?$""", RegexOption.IGNORE_CASE)
+        if (offProcessRegex.containsMatchIn(yaml)) {
+            yaml = offProcessRegex.replaceFirst(yaml, "find-process-mode: strict")
+        }
+
+        val existingGroups = extractSequenceItemNames(extractTopLevelBlock(yaml, "proxy-groups"))
+        val existingNodes = extractSequenceItemNames(extractTopLevelBlock(yaml, "proxies"))
+        val newGroupItems = mutableListOf<String>()
+        val generatedRules = mutableListOf<String>()
+
+        // 1. Main user per-app filter rules (only when deferred from VpnService.Builder to avoid affecting clone users)
+        if (needsMainAppFilter) {
+            val selectedMainUids = mainSelectedPkgs
+                .mapNotNull { pkg -> appUidMap[pkg]?.toLong() }
+                .filter { it in 1L..99999L }
+                .distinct()
+                .sorted()
+            when (settings.accessControlMode) {
+                "Disallow selected apps" -> {
+                    if (selectedMainUids.isNotEmpty()) {
+                        generatedRules.add("UID,${selectedMainUids.joinToString("/")},DIRECT")
+                    }
+                }
+                "Allow selected apps" -> {
+                    val complement = buildComplementUidRangeSpec(1L, 99999L, selectedMainUids)
+                    if (complement != null) {
+                        generatedRules.add("UID,$complement,DIRECT")
+                    }
+                }
+            }
+        }
+
+        // 2. Clone users: User policy + Clone access control mode
+        for (userId in managedCloneUserIds) {
+            val policy = policyByUser[userId] ?: UserNetworkPolicy(userId = userId)
+            val uidStart = userId.toLong() * 100000L
+            val uidEnd = uidStart + 99999L
+
+            val userTarget: String? = when (policy.mode) {
+                UserNetworkPolicy.POLICY_DIRECT -> "DIRECT"
+                UserNetworkPolicy.POLICY_REJECT -> "REJECT"
+                UserNetworkPolicy.POLICY_DEDICATED_GROUP -> {
+                    val groupName = UserNetworkPolicy.dedicatedGroupName(userId)
+                    if (!existingGroups.contains(groupName)) {
+                        val candidates = linkedSetOf("DIRECT", "REJECT").apply {
+                            addAll(existingGroups)
+                            addAll(existingNodes)
+                        }
+                        val proxiesList = candidates.joinToString(", ") { quoteYamlString(it) }
+                        newGroupItems.add("""{ name: ${quoteYamlString(groupName)}, type: select, proxies: [$proxiesList] }""")
+                    }
+                    groupName
+                }
+                UserNetworkPolicy.POLICY_PROXY -> policy.targetProxy.ifBlank { "DIRECT" }
+                else -> null // FOLLOW: let traffic fall through to subscription rules
+            }
+
+            val selectedCloneUids = cloneSelectedPkgsByUser[userId].orEmpty()
+                .mapNotNull { pkg -> appUidMap[UserSelectionKey.makeKey(userId, pkg)]?.toLong() }
+                .filter { it in uidStart..uidEnd }
+                .distinct()
+                .sorted()
+
+            when (cloneMode) {
+                "Disallow selected apps" -> {
+                    if (selectedCloneUids.isNotEmpty()) {
+                        generatedRules.add("UID,${selectedCloneUids.joinToString("/")},DIRECT")
+                    }
+                    if (userTarget != null) {
+                        generatedRules.add("UID,$uidStart-$uidEnd,$userTarget")
+                    }
+                }
+                "Allow selected apps" -> {
+                    if (selectedCloneUids.isNotEmpty() && userTarget != null) {
+                        generatedRules.add("UID,${selectedCloneUids.joinToString("/")},$userTarget")
+                    }
+                    val complement = buildComplementUidRangeSpec(uidStart, uidEnd, selectedCloneUids)
+                    if (complement != null) {
+                        generatedRules.add("UID,$complement,DIRECT")
+                    }
+                }
+                else -> {
+                    // "Allow all apps"
+                    if (userTarget != null) {
+                        generatedRules.add("UID,$uidStart-$uidEnd,$userTarget")
+                    }
+                }
+            }
+        }
+
+        if (newGroupItems.isNotEmpty()) {
+            yaml = prependYamlSequenceItems(
+                rawYaml = yaml,
+                blockName = "proxy-groups",
+                newItems = newGroupItems,
+                insertBeforeRulesIfMissing = true
+            )
+        }
+
+        if (generatedRules.isEmpty()) return yaml
+
+        val globalModeRegex = Regex("""(?m)^mode\s*:\s*global\s*$""", RegexOption.IGNORE_CASE)
+        if (globalModeRegex.containsMatchIn(yaml)) {
+            yaml = globalModeRegex.replaceFirst(yaml, "mode: rule")
+            yaml = replaceRulesBlock(yaml, generatedRules + "MATCH,GLOBAL")
+        } else {
+            val missingRules = generatedRules.filter { rule -> !yaml.contains(rule) }
+            if (missingRules.isNotEmpty()) {
+                yaml = prependYamlSequenceItems(
+                    rawYaml = yaml,
+                    blockName = "rules",
+                    newItems = missingRules,
+                    insertBeforeRulesIfMissing = false
+                )
+            }
+        }
 
         return yaml
     }

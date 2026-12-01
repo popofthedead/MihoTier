@@ -25,7 +25,7 @@ TARGET_DIR="$PROJECT_ROOT/vendor/mihomo-src/listener/sing_tun"
 cleanup_submodule() {
     if [ -d "$PROJECT_ROOT/vendor/mihomo-src/.git" ] || [ -f "$PROJECT_ROOT/vendor/mihomo-src/.git" ]; then
         echo "Restoring clean state in vendor/mihomo-src submodule..."
-        git -C "$PROJECT_ROOT/vendor/mihomo-src" checkout -- listener/sing_tun/server_android.go 2>/dev/null || true
+        git -C "$PROJECT_ROOT/vendor/mihomo-src" checkout -- listener/sing_tun/server_android.go component/process/process.go tunnel/tunnel.go 2>/dev/null || true
         rm -f "$TARGET_DIR/custom_pm.go"
     fi
 }
@@ -33,11 +33,15 @@ cleanup_submodule() {
 # Always restore vendor/mihomo-src to a clean git state when the build finishes
 trap cleanup_submodule EXIT
 
-# Apply custom Android PackageManager bridge files to vendor/mihomo-src before building
+# Apply custom Android PackageManager & UID resolver patches to vendor/mihomo-src before building
 if [ -d "$PATCH_DIR" ] && [ -d "$TARGET_DIR" ]; then
-    echo "Applying Android PackageManager bridge patches to vendor/mihomo-src..."
+    echo "Applying Android PackageManager & UID resolver patches to vendor/mihomo-src..."
     cp "$PATCH_DIR/custom_pm.go" "$TARGET_DIR/custom_pm.go"
     cp "$PATCH_DIR/server_android.go" "$TARGET_DIR/server_android.go"
+    cp "$PATCH_DIR/process.go" "$PROJECT_ROOT/vendor/mihomo-src/component/process/process.go"
+    if [ -f "$PATCH_DIR/tunnel.patch" ]; then
+        git -C "$PROJECT_ROOT/vendor/mihomo-src" apply "$PATCH_DIR/tunnel.patch"
+    fi
 fi
 
 echo "Starting Mihomo compilation..."

@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.InetAddresses
 import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Binder
@@ -30,6 +32,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import mobile.Mobile
+import mobile.UidResolver
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -47,6 +50,7 @@ import top.xing2387.mihotier.easytier.EasyTierNative
 import top.xing2387.mihotier.easytier.SocketProtectCallback
 import java.io.File
 import java.io.FileOutputStream
+import java.net.InetSocketAddress
 import java.util.concurrent.TimeUnit
 
 class UnifiedVpnService : VpnService(), SocketProtectCallback, CoreEngineController {
@@ -54,6 +58,23 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback, CoreEngineControl
     private var vpnInterface: ParcelFileDescriptor? = null
     private var easyTierVpnInterface: ParcelFileDescriptor? = null
     private val tunMutex = Mutex()
+    private val connectivityManager by lazy {
+        getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }
+    private val uidResolver = UidResolver { protocol, srcIp, srcPort, dstIp, dstPort ->
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return@UidResolver -1
+        }
+        val cm = connectivityManager ?: return@UidResolver -1
+        try {
+            val localAddr = InetSocketAddress(InetAddresses.parseNumericAddress(srcIp), srcPort)
+            val remoteAddr = InetSocketAddress(InetAddresses.parseNumericAddress(dstIp), dstPort)
+            cm.getConnectionOwnerUid(protocol, localAddr, remoteAddr)
+        } catch (e: Exception) {
+            Log.d(TAG, "getConnectionOwnerUid failed ($protocol $srcIp:$srcPort -> $dstIp:$dstPort): ${e.message}")
+            -1
+        }
+    }
 
     private val _isRunning = MutableStateFlow(false)
     override val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -288,13 +309,29 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback, CoreEngineControl
                 }
 
                 // Access Control (Per-app proxy)
-                // Note: Android VpnService.Builder does NOT allow mixing addDisallowedApplication()
-                // and addAllowedApplication() on the same Builder instance.
-                when (netSettings.accessControlMode) {
+                // When ROM supports clone VPN takeover and multi-user routing is enabled, Android's
+                // Vpn.java would apply Builder's allowed/disallowed list identically to clone users.
+                // Defer main-user per-app filtering to Mihomo UID rules whenever main access control
+                // is restricted so User 0 and Clone Users can use independent access control modes.
+                val romSupportsCloneVpn = top.xing2387.mihotier.core.util.RomFeatureDetector.isCloneProfileVpnSupported()
+                val deferMainAccessControlToMihomo = romSupportsCloneVpn &&
+                    netSettings.enableMultiUserRouting &&
+                    netSettings.accessControlMode != "Allow all apps"
+                val mainSelectedPackages = netSettings.accessControlPackages
+                    .mapNotNull { entry ->
+                        val (uidUser, pkg) = UserSelectionKey.parseKey(entry)
+                        if (uidUser == 0) pkg else null
+                    }
+                    .distinct()
+
+                if (deferMainAccessControlToMihomo) {
+                    builder.addDisallowedApplication(packageName)
+                    Log.i(TAG, "Access control deferred to Mihomo UID rules (multi-user mode active)")
+                } else when (netSettings.accessControlMode) {
                     "Disallow selected apps" -> {
                         builder.addDisallowedApplication(packageName)
                         var count = 0
-                        for (pkg in netSettings.accessControlPackages) {
+                        for (pkg in mainSelectedPackages) {
                             if (pkg != packageName) {
                                 try {
                                     builder.addDisallowedApplication(pkg)
@@ -310,7 +347,7 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback, CoreEngineControl
                         // In Allow mode, any app NOT added via addAllowedApplication (including self packageName)
                         // automatically bypasses the VPN.
                         var allowedCount = 0
-                        for (pkg in netSettings.accessControlPackages) {
+                        for (pkg in mainSelectedPackages) {
                             if (pkg != packageName) {
                                 try {
                                     builder.addAllowedApplication(pkg)
@@ -356,6 +393,10 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback, CoreEngineControl
                 // This enables per-app routing (PROCESS-NAME rules) without
                 // needing root access to /data/system/packages.xml
                 injectPackageList()
+
+                // Register ConnectivityManager.getConnectionOwnerUid resolver so Mihomo can identify
+                // owning UIDs (including cross-user clone profiles) without SELinux-blocked netlink/procfs.
+                Mobile.setUidResolver(uidResolver)
 
                 // Start Mihomo via JNI
                 Log.i(TAG, "Preparing to start Mihomo via JNI with config length: ${configStr.length}")
@@ -856,6 +897,7 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback, CoreEngineControl
         try {
             // Stop Mihomo - Mobile.stop() will also close the fd on the Go side,
             // since we transferred ownership via detachFd().
+            Mobile.setUidResolver(null)
             Mobile.stop()
             Log.i(TAG, "Mihomo core stopped")
 
@@ -907,6 +949,7 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback, CoreEngineControl
         easyTierVpnInterface = null
 
         try {
+            Mobile.setUidResolver(null)
             Mobile.stop()
             Log.i(TAG, "Mihomo core stopped on revoke")
         } catch (e: Exception) {
@@ -929,6 +972,7 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback, CoreEngineControl
         }
         setRunningState(false)
         try {
+            Mobile.setUidResolver(null)
             Mobile.stop()
         } catch (_: Exception) {}
         vpnInterface = null

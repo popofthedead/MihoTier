@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,6 +49,7 @@ fun ClashSettingsScreen(
     onNavigateToNetwork: () -> Unit,
     onNavigateToOverride: () -> Unit = {},
     onNavigateToMetaFeatures: () -> Unit = {},
+    onNavigateToExperimental: () -> Unit = {},
     onNavigateToAppSettings: () -> Unit = {}
 ) {
     Scaffold(
@@ -123,6 +125,18 @@ fun ClashSettingsScreen(
                         title = "Meta 特性 (Meta Features)",
                         subtitle = "内核高级功能、进程过滤及实验特性",
                         onClick = onNavigateToMetaFeatures
+                    )
+
+                    HorizontalDivider(color = AppTheme.colors.divider, thickness = 1.dp)
+
+                    // 4. 实验性功能 (Experimental)
+                    SettingsNavigationItem(
+                        icon = Icons.Default.Science,
+                        iconBg = AppTheme.colors.statusInfoBg,
+                        iconTint = AppTheme.colors.statusInfoText,
+                        title = "实验性功能 (Experimental)",
+                        subtitle = "跨用户接管与分身用户独立分流",
+                        onClick = onNavigateToExperimental
                     )
                 }
             }

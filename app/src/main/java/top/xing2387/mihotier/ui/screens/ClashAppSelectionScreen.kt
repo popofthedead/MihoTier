@@ -81,15 +81,11 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.xing2387.mihotier.core.config.NetworkSettingsRepository
+import top.xing2387.mihotier.core.config.UserSelectionKey
+import top.xing2387.mihotier.core.util.ManagedAppInfo
+import top.xing2387.mihotier.core.util.RomFeatureDetector
+import top.xing2387.mihotier.core.util.UserAppCatalog
 import top.xing2387.mihotier.ui.theme.AppTheme
-
-data class AppItem(
-    val packageName: String,
-    val name: String,
-    val isSystemApp: Boolean,
-    val firstInstallTime: Long,
-    val lastUpdateTime: Long
-)
 
 enum class AppSortField(val label: String) {
     APP_NAME("应用名称"),
@@ -100,30 +96,29 @@ enum class AppSortField(val label: String) {
 
 private object AppIconCache {
     private val cache = LruCache<String, ImageBitmap>(400)
-    fun get(packageName: String): ImageBitmap? = cache.get(packageName)
-    fun put(packageName: String, bitmap: ImageBitmap) { cache.put(packageName, bitmap) }
+    fun get(cacheKey: String): ImageBitmap? = cache.get(cacheKey)
+    fun put(cacheKey: String, bitmap: ImageBitmap) { cache.put(cacheKey, bitmap) }
 }
 
 @Composable
 private fun AppIcon(
+    selectionKey: String,
     packageName: String,
-    packageManager: PackageManager,
+    userId: Int,
     modifier: Modifier = Modifier
 ) {
-    var imageBitmap by remember(packageName) { mutableStateOf(AppIconCache.get(packageName)) }
+    val context = LocalContext.current
+    var imageBitmap by remember(selectionKey) { mutableStateOf(AppIconCache.get(selectionKey)) }
 
-    LaunchedEffect(packageName) {
+    LaunchedEffect(selectionKey) {
         if (imageBitmap == null) {
             withContext(Dispatchers.IO) {
-                try {
-                    val drawable = packageManager.getApplicationIcon(packageName)
-                    val bmp = drawable.toBitmap(width = 120, height = 120, config = Bitmap.Config.ARGB_8888).asImageBitmap()
-                    AppIconCache.put(packageName, bmp)
+                val bmp = UserAppCatalog.loadAppIconBitmap(context, packageName, userId)?.asImageBitmap()
+                if (bmp != null) {
+                    AppIconCache.put(selectionKey, bmp)
                     withContext(Dispatchers.Main) {
                         imageBitmap = bmp
                     }
-                } catch (e: Exception) {
-                    // Ignore missing or restricted icon
                 }
             }
         }
@@ -152,9 +147,9 @@ fun ClashAppSelectionScreen(
 ) {
     val context = LocalContext.current
     val colors = AppTheme.colors
-    val packageManager = remember { context.packageManager }
+    val isRomCloneVpnSupported = remember { RomFeatureDetector.isCloneProfileVpnSupported() }
 
-    var allApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
+    var allApps by remember { mutableStateOf<List<ManagedAppInfo>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
     var savedPackages by remember {
@@ -166,6 +161,8 @@ fun ClashAppSelectionScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var filterSystemApps by remember { mutableStateOf(false) }
+    var onlyCloneApps by remember { mutableStateOf(false) }
+    var pinSelectedToTop by remember { mutableStateOf(true) }
     var sortField by remember { mutableStateOf(AppSortField.APP_NAME) }
     var isAscending by remember { mutableStateOf(true) }
 
@@ -173,32 +170,13 @@ fun ClashAppSelectionScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showUnsavedDialog by remember { mutableStateOf(false) }
 
-    // Load installed apps asynchronously
-    LaunchedEffect(Unit) {
+    // Load installed apps across main user (and clone profiles when ROM supports it) asynchronously
+    LaunchedEffect(isRomCloneVpnSupported) {
         withContext(Dispatchers.IO) {
-            val selfPackage = context.packageName
-            val installed = try {
-                packageManager.getInstalledPackages(0)
-            } catch (e: Exception) {
-                emptyList()
-            }
-            val list = installed.mapNotNull { pkg ->
-                if (pkg.packageName == selfPackage) return@mapNotNull null
-                val appInfo = pkg.applicationInfo ?: return@mapNotNull null
-                val label = try {
-                    appInfo.loadLabel(packageManager).toString().ifBlank { pkg.packageName }
-                } catch (e: Exception) {
-                    pkg.packageName
-                }
-                val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                AppItem(
-                    packageName = pkg.packageName,
-                    name = label,
-                    isSystemApp = isSystem,
-                    firstInstallTime = pkg.firstInstallTime,
-                    lastUpdateTime = pkg.lastUpdateTime
-                )
-            }
+            val list = UserAppCatalog.loadAllUserApps(
+                context = context,
+                includeCloneUsers = isRomCloneVpnSupported
+            )
             withContext(Dispatchers.Main) {
                 allApps = list
                 isLoading = false
@@ -233,29 +211,51 @@ fun ClashAppSelectionScreen(
     }
 
     // Filter and sort apps
-    val displayedApps = remember(allApps, searchQuery, filterSystemApps, sortField, isAscending) {
+    val displayedApps = remember(
+        allApps,
+        searchQuery,
+        filterSystemApps,
+        onlyCloneApps,
+        pinSelectedToTop,
+        selectedPackages,
+        sortField,
+        isAscending
+    ) {
         var stream = allApps.asSequence()
+        if (!isRomCloneVpnSupported) {
+            stream = stream.filter { it.userId == 0 }
+        }
         if (filterSystemApps) {
             stream = stream.filter { !it.isSystemApp }
+        }
+        if (isRomCloneVpnSupported && onlyCloneApps) {
+            stream = stream.filter { it.userId > 0 }
         }
         if (searchQuery.isNotBlank()) {
             val q = searchQuery.trim()
             stream = stream.filter {
-                it.name.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true)
+                it.name.contains(q, ignoreCase = true) ||
+                    it.packageName.contains(q, ignoreCase = true) ||
+                    (it.userId > 0 && "分身${it.userId}".contains(q, ignoreCase = true))
             }
         }
-        val comparator = when (sortField) {
-            AppSortField.APP_NAME -> compareBy<AppItem> { it.name.lowercase() }
-            AppSortField.PACKAGE_NAME -> compareBy<AppItem> { it.packageName.lowercase() }
-            AppSortField.INSTALL_TIME -> compareBy<AppItem> { it.firstInstallTime }
-            AppSortField.UPDATE_TIME -> compareBy<AppItem> { it.lastUpdateTime }
+        val baseComparator = when (sortField) {
+            AppSortField.APP_NAME -> compareBy<ManagedAppInfo> { it.name.lowercase() }.thenBy { it.userId }
+            AppSortField.PACKAGE_NAME -> compareBy<ManagedAppInfo> { it.packageName.lowercase() }.thenBy { it.userId }
+            AppSortField.INSTALL_TIME -> compareBy<ManagedAppInfo> { it.firstInstallTime }.thenBy { it.userId }
+            AppSortField.UPDATE_TIME -> compareBy<ManagedAppInfo> { it.lastUpdateTime }.thenBy { it.userId }
         }
-        if (isAscending) {
-            stream.sortedWith(comparator).toList()
+        val directedComparator = if (isAscending) baseComparator else baseComparator.reversed()
+        val finalComparator = if (pinSelectedToTop) {
+            compareByDescending<ManagedAppInfo> { it.selectionKey in selectedPackages }.then(directedComparator)
         } else {
-            stream.sortedWith(comparator.reversed()).toList()
+            directedComparator
         }
+        stream.sortedWith(finalComparator).toList()
     }
+
+    val selectedMainCount = selectedPackages.count { UserSelectionKey.parseKey(it).first == 0 }
+    val selectedCloneCount = selectedPackages.size - selectedMainCount
 
     Scaffold(
         topBar = {
@@ -269,7 +269,11 @@ fun ClashAppSelectionScreen(
                             color = colors.textPrimary
                         )
                         Text(
-                            text = "已选 ${selectedPackages.size} 项 / 共 ${displayedApps.size} 个应用",
+                            text = if (isRomCloneVpnSupported) {
+                                "已选 ${selectedPackages.size} 项 (主 $selectedMainCount / 分身 $selectedCloneCount) · 共 ${displayedApps.size} 个"
+                            } else {
+                                "已选 $selectedMainCount 项 / 共 ${displayedApps.size} 个应用"
+                            },
                             fontSize = 12.sp,
                             color = colors.textMuted
                         )
@@ -325,7 +329,7 @@ fun ClashAppSelectionScreen(
                                     )
                                 },
                                 onClick = {
-                                    val visiblePkgs = displayedApps.map { it.packageName }.toSet()
+                                    val visiblePkgs = displayedApps.map { it.selectionKey }.toSet()
                                     selectedPackages = selectedPackages + visiblePkgs
                                     showMoreMenu = false
                                 }
@@ -347,7 +351,7 @@ fun ClashAppSelectionScreen(
                                     )
                                 },
                                 onClick = {
-                                    val visiblePkgs = displayedApps.map { it.packageName }.toSet()
+                                    val visiblePkgs = displayedApps.map { it.selectionKey }.toSet()
                                     selectedPackages = selectedPackages - visiblePkgs
                                     showMoreMenu = false
                                 }
@@ -369,7 +373,7 @@ fun ClashAppSelectionScreen(
                                     )
                                 },
                                 onClick = {
-                                    val visiblePkgs = displayedApps.map { it.packageName }.toSet()
+                                    val visiblePkgs = displayedApps.map { it.selectionKey }.toSet()
                                     val updated = selectedPackages.toMutableSet()
                                     for (pkg in visiblePkgs) {
                                         if (pkg in updated) {
@@ -383,6 +387,31 @@ fun ClashAppSelectionScreen(
                                 }
                             )
                             HorizontalDivider(color = colors.innerBorder)
+                            if (isRomCloneVpnSupported) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Checkbox(
+                                            checked = onlyCloneApps,
+                                            onCheckedChange = null,
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = colors.brandPrimary,
+                                                uncheckedColor = colors.textMuted
+                                            )
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = "仅看分身应用 (Clone Only)",
+                                            fontSize = 14.sp,
+                                            color = colors.textPrimary
+                                        )
+                                    },
+                                    onClick = {
+                                        onlyCloneApps = !onlyCloneApps
+                                        showMoreMenu = false
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 leadingIcon = {
                                     Checkbox(
@@ -403,6 +432,29 @@ fun ClashAppSelectionScreen(
                                 },
                                 onClick = {
                                     filterSystemApps = !filterSystemApps
+                                    showMoreMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Checkbox(
+                                        checked = pinSelectedToTop,
+                                        onCheckedChange = null,
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = colors.brandPrimary,
+                                            uncheckedColor = colors.textMuted
+                                        )
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = "置顶已勾选 (Pin Selected)",
+                                        fontSize = 14.sp,
+                                        color = colors.textPrimary
+                                    )
+                                },
+                                onClick = {
+                                    pinSelectedToTop = !pinSelectedToTop
                                     showMoreMenu = false
                                 }
                             )
@@ -632,13 +684,13 @@ fun ClashAppSelectionScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
-                        items(displayedApps, key = { it.packageName }) { app ->
-                            val isSelected = app.packageName in selectedPackages
+                        items(displayedApps, key = { it.selectionKey }) { app ->
+                            val isSelected = app.selectionKey in selectedPackages
                             val toggleApp = {
                                 selectedPackages = if (isSelected) {
-                                    selectedPackages - app.packageName
+                                    selectedPackages - app.selectionKey
                                 } else {
-                                    selectedPackages + app.packageName
+                                    selectedPackages + app.selectionKey
                                 }
                             }
 
@@ -662,8 +714,9 @@ fun ClashAppSelectionScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     AppIcon(
+                                        selectionKey = app.selectionKey,
                                         packageName = app.packageName,
-                                        packageManager = packageManager,
+                                        userId = app.userId,
                                         modifier = Modifier
                                             .size(44.dp)
                                             .clip(RoundedCornerShape(10.dp))
@@ -688,6 +741,21 @@ fun ClashAppSelectionScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
+                                            if (app.userId > 0) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = colors.statusPurpleBg
+                                                ) {
+                                                    Text(
+                                                        text = "分身${app.userId}",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = colors.statusPurpleText,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
                                             if (app.isSystemApp) {
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Surface(
@@ -706,7 +774,7 @@ fun ClashAppSelectionScreen(
                                         }
                                         Spacer(modifier = Modifier.height(3.dp))
                                         Text(
-                                            text = app.packageName,
+                                            text = if (app.userId > 0) "${app.packageName} · User ${app.userId}" else app.packageName,
                                             fontSize = 12.sp,
                                             color = colors.textMuted,
                                             maxLines = 1,

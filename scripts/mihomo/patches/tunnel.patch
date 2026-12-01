@@ -1,0 +1,44 @@
+--- a/tunnel/tunnel.go
++++ b/tunnel/tunnel.go
+@@ -352,17 +352,31 @@
+ 			if attemptProcessLookup {
+ 				attemptProcessLookup = false
+ 				if !features.CMFA {
+-					// normal check for process
+-					uid, path, err := process.FindProcessName(metadata.NetWork.String(), metadata.SrcIP, int(metadata.SrcPort))
+-					if err != nil {
+-						log.Debugln("[Process] find process error for %s: %v", metadata.String(), err)
++					if process.DefaultUidResolver != nil {
++						uid, err := process.ResolveUid(metadata)
++						if err != nil {
++							log.Debugln("[Process] find uid error for %s: %v", metadata.String(), err)
++						} else {
++							metadata.Uid = uid
++							if pkg, err := process.FindPackageName(metadata); err == nil {
++								metadata.Process = pkg
++							} else {
++								metadata.Process = fmt.Sprintf("uid:%d", uid)
++							}
++						}
+ 					} else {
+-						metadata.Process = filepath.Base(path)
+-						metadata.ProcessPath = path
+-						metadata.Uid = uid
+-
+-						if pkg, err := process.FindPackageName(metadata); err == nil { // for android (not CMFA) package names
+-							metadata.Process = pkg
++						// normal check for process
++						uid, path, err := process.FindProcessName(metadata.NetWork.String(), metadata.SrcIP, int(metadata.SrcPort))
++						if err != nil {
++							log.Debugln("[Process] find process error for %s: %v", metadata.String(), err)
++						} else {
++							metadata.Process = filepath.Base(path)
++							metadata.ProcessPath = path
++							metadata.Uid = uid
++
++							if pkg, err := process.FindPackageName(metadata); err == nil { // for android (not CMFA) package names
++								metadata.Process = pkg
++							}
+ 						}
+ 					}
+ 				} else {

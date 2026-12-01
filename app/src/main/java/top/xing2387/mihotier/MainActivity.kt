@@ -30,6 +30,7 @@ import top.xing2387.mihotier.ui.screens.AppSelectionScreen
 import top.xing2387.mihotier.ui.screens.AppSettingsScreen
 import top.xing2387.mihotier.ui.screens.ClashAppSelectionScreen
 import top.xing2387.mihotier.ui.screens.ClashConnectionsScreen
+import top.xing2387.mihotier.ui.screens.ClashExperimentalFeaturesScreen
 import top.xing2387.mihotier.ui.screens.ClashLogsScreen
 import top.xing2387.mihotier.ui.screens.ClashMainScreen
 import top.xing2387.mihotier.ui.screens.ClashMetaFeaturesScreen
@@ -247,7 +248,17 @@ class MainActivity : ComponentActivity() {
                             onNavigateBack = { navController.popBackStack() },
                             onNavigateToNetwork = { navController.navigate("clash_settings_network") },
                             onNavigateToOverride = { navController.navigate("clash_settings_override") },
-                            onNavigateToMetaFeatures = { navController.navigate("clash_settings_meta") }
+                            onNavigateToMetaFeatures = { navController.navigate("clash_settings_meta") },
+                            onNavigateToExperimental = { navController.navigate("clash_settings_experimental") }
+                        )
+                    }
+                    composable("clash_settings_experimental") {
+                        val isRunning by isVpnRunning.collectAsState()
+                        ClashExperimentalFeaturesScreen(
+                            isRunning = isRunning,
+                            onRestartVpn = { vpnService?.restartVpn() },
+                            onNavigateToAppSelection = { navController.navigate("clash_access_control_packages") },
+                            onNavigateBack = { navController.popBackStack() }
                         )
                     }
                     composable("app_settings") {

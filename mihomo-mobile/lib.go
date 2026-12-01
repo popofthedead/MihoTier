@@ -16,6 +16,21 @@ import (
 	singtun "github.com/metacubex/mihomo/listener/sing_tun"
 )
 
+// UidResolver bridges Android's ConnectivityManager.getConnectionOwnerUid into Mihomo.
+type UidResolver interface {
+	ResolveConnectionUid(protocol int32, srcIp string, srcPort int32, dstIp string, dstPort int32) int32
+}
+
+// SetUidResolver registers a platform UID resolver for Android VPN connections.
+// Pass nil to clear the resolver.
+func SetUidResolver(resolver UidResolver) {
+	if resolver == nil {
+		singtun.SetAndroidUidResolver(nil)
+		return
+	}
+	singtun.SetAndroidUidResolver(resolver.ResolveConnectionUid)
+}
+
 // SetPackageList receives a JSON array of {packageName, uid} objects from
 // Android's PackageManager API. Must be called BEFORE StartWithFd.
 func SetPackageList(jsonData string) error {

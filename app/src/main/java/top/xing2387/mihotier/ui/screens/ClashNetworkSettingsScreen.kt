@@ -3,9 +3,7 @@ package top.xing2387.mihotier.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,14 +11,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Dns
@@ -43,8 +39,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -59,7 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -68,6 +61,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import top.xing2387.mihotier.core.config.NetworkSettingsRepository
+import top.xing2387.mihotier.core.config.UserSelectionKey
+import top.xing2387.mihotier.core.util.RomFeatureDetector
 import top.xing2387.mihotier.ui.theme.AppTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -324,13 +319,30 @@ fun ClashNetworkSettingsScreen(
 
                     HorizontalDivider(color = AppTheme.colors.divider, thickness = 1.dp)
 
+                    val isRomCloneVpnSupported = remember { RomFeatureDetector.isCloneProfileVpnSupported() }
                     val pkgCount = currentSettings.accessControlPackages.size
+                    val mainSelectedCount = currentSettings.accessControlPackages.count {
+                        UserSelectionKey.parseKey(it).first == 0
+                    }
+                    val cloneSelectedCount = pkgCount - mainSelectedCount
                     NetworkCardNavigationItem(
                         icon = Icons.Default.Apps,
                         iconBg = AppTheme.colors.statusWarningBg,
                         iconTint = AppTheme.colors.statusWarningText,
                         title = "分应用代理列表 (Access Control Packages)",
-                        subtitle = if (pkgCount == 0) "配置允许或绕过代理的应用程序" else "已选择 $pkgCount 个应用",
+                        subtitle = if (isRomCloneVpnSupported) {
+                            if (pkgCount == 0) {
+                                "统一选择主用户与分身用户的允许/绕过应用"
+                            } else {
+                                "已选 $pkgCount 个应用 (主 $mainSelectedCount / 分身 $cloneSelectedCount)"
+                            }
+                        } else {
+                            if (mainSelectedCount == 0) {
+                                "配置允许或绕过代理的应用程序"
+                            } else {
+                                "已选择 $mainSelectedCount 个应用"
+                            }
+                        },
                         onClick = {
                             if (currentSettings != savedSettings) {
                                 NetworkSettingsRepository.save(currentSettings)
@@ -477,60 +489,15 @@ fun ClashNetworkSettingsScreen(
 
         // Access Control Mode dialog
         if (showAccessControlDialog) {
-            AlertDialog(
-                onDismissRequest = { showAccessControlDialog = false },
-                containerColor = AppTheme.colors.cardBackground,
-                shape = RoundedCornerShape(20.dp),
-                title = {
-                    Text(
-                        text = "分应用控制模式",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppTheme.colors.textPrimary
-                    )
+            AccessControlModePickerDialog(
+                title = "分应用控制模式",
+                selectedMode = currentSettings.accessControlMode,
+                labelFormatter = ::formatAccessControlLabel,
+                onSelect = { mode ->
+                    currentSettings = currentSettings.copy(accessControlMode = mode)
+                    showAccessControlDialog = false
                 },
-                text = {
-                    Column {
-                        listOf("Allow all apps", "Disallow selected apps", "Allow selected apps").forEach { mode ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        currentSettings = currentSettings.copy(accessControlMode = mode)
-                                        showAccessControlDialog = false
-                                    }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = (currentSettings.accessControlMode == mode),
-                                    onClick = {
-                                        currentSettings = currentSettings.copy(accessControlMode = mode)
-                                        showAccessControlDialog = false
-                                    },
-                                    colors = RadioButtonDefaults.colors(
-                                        selectedColor = AppTheme.colors.brandPrimary,
-                                        unselectedColor = AppTheme.colors.textSecondary
-                                    )
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = formatAccessControlLabel(mode),
-                                    fontSize = 15.sp,
-                                    color = AppTheme.colors.textPrimary,
-                                    fontWeight = if (currentSettings.accessControlMode == mode) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { showAccessControlDialog = false }) {
-                        Text("取消", color = AppTheme.colors.textSecondary)
-                    }
-                }
+                onDismiss = { showAccessControlDialog = false }
             )
         }
     }
@@ -551,130 +518,5 @@ private fun formatAccessControlLabel(mode: String): String {
         "Disallow selected apps" -> "绕过选中的应用 (Disallow selected)"
         "Allow selected apps" -> "仅代理选中的应用 (Allow selected)"
         else -> mode
-    }
-}
-
-@Composable
-private fun NetworkCardSwitchItem(
-    icon: ImageVector,
-    iconBg: Color,
-    iconTint: Color,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(iconBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = iconTint,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.width(14.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AppTheme.colors.textPrimary
-            )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = subtitle,
-                fontSize = 12.5.sp,
-                color = AppTheme.colors.textSecondary,
-                lineHeight = 17.sp
-            )
-        }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = AppTheme.colors.brandPrimary,
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = AppTheme.colors.innerBorder
-            )
-        )
-    }
-}
-
-@Composable
-private fun NetworkCardNavigationItem(
-    icon: ImageVector,
-    iconBg: Color,
-    iconTint: Color,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(iconBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = iconTint,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.width(14.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AppTheme.colors.textPrimary
-            )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = subtitle,
-                fontSize = 12.5.sp,
-                color = AppTheme.colors.textSecondary,
-                lineHeight = 17.sp
-            )
-        }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
-            contentDescription = "Select",
-            tint = AppTheme.colors.textMuted,
-            modifier = Modifier.size(14.dp)
-        )
     }
 }
