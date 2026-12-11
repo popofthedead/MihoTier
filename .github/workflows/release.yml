@@ -66,6 +66,12 @@ jobs:
           GOFLAGS: -mod=mod
         run: bash scripts/mihomo/build.sh
 
+      - name: Run unit tests
+        run: |
+          . "$HOME/.cargo/env"
+          chmod +x gradlew
+          ./gradlew :core:testReleaseUnitTest --no-daemon
+
       - name: Build EasyTier + assemble APK
         run: |
           . "$HOME/.cargo/env"
