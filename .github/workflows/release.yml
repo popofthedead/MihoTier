@@ -76,6 +76,7 @@ jobs:
       - name: Rename with version
         run: |
           TAG="${GITHUB_REF_NAME:-manual}"
+          TAG="${TAG//\//-}"
           APK="${{ steps.apk.outputs.path }}"
           cp "$APK" "MihoTier-${TAG}-arm64-release.apk"
           sha256sum "MihoTier-${TAG}-arm64-release.apk" > "MihoTier-${TAG}-arm64-release.apk.sha256"
