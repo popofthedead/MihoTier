@@ -109,6 +109,7 @@ import kotlinx.coroutines.isActive
 import top.xing2387.mihotier.core.config.EasyTierNetworkProfile
 import top.xing2387.mihotier.core.config.EasyTierPortForward
 import top.xing2387.mihotier.core.config.EasyTierRepository
+import top.xing2387.mihotier.core.vpn.UnifiedVpnService
 import top.xing2387.mihotier.core.config.NetworkingMethod
 import top.xing2387.mihotier.ui.theme.AppTheme
 import top.xing2387.mihotier.ui.theme.appTextFieldColors
@@ -117,7 +118,9 @@ import top.xing2387.mihotier.ui.theme.appTextFieldColors
 @Composable
 fun EasyTierScreen(
     onNavigateBack: () -> Unit,
-    onNavigateToLogs: () -> Unit = {}
+    onNavigateToLogs: () -> Unit = {},
+    vpnRunning: Boolean = false,
+    onToggleVpn: () -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -164,31 +167,18 @@ fun EasyTierScreen(
     val isOtherProfileRunning = runtimeState.isRunning && runningProfile != null && runningProfile?.id != currentProfile.id
 
     fun doStartNetwork(switchToStatusTab: Boolean) {
-        val res = EasyTierRepository.startNetwork(context, currentProfile)
-        if (res.isSuccess) {
-            Toast.makeText(context, "EasyTier 组网已启动", Toast.LENGTH_SHORT).show()
-            if (switchToStatusTab) activeTab = 1
-        } else {
-            Toast.makeText(
-                context,
-                "启动失败: ${res.exceptionOrNull()?.message ?: "配置有误"}",
-                Toast.LENGTH_LONG
-            ).show()
-        }
+        // EasyTier is mihomo-managed: select profile, then start the shared VPN.
+        EasyTierRepository.selectProfile(context, currentProfile.id)
+        if (!vpnRunning) onToggleVpn()
+        Toast.makeText(context, "已应用配置，EasyTier 由 mihomo 随 VPN 启动", Toast.LENGTH_SHORT).show()
+        if (switchToStatusTab) activeTab = 1
     }
 
     fun doRestartNetwork(switchToStatusTab: Boolean) {
-        val res = EasyTierRepository.restartNetwork(context, currentProfile)
-        if (res.isSuccess) {
-            Toast.makeText(context, "EasyTier 组网已更新并重启", Toast.LENGTH_SHORT).show()
-            if (switchToStatusTab) activeTab = 1
-        } else {
-            Toast.makeText(
-                context,
-                "重启失败: ${res.exceptionOrNull()?.message ?: "配置有误"}",
-                Toast.LENGTH_LONG
-            ).show()
-        }
+        EasyTierRepository.selectProfile(context, currentProfile.id)
+        UnifiedVpnService.reloadIfRunning(context)
+        Toast.makeText(context, "配置已更新并重载", Toast.LENGTH_SHORT).show()
+        if (switchToStatusTab) activeTab = 1
     }
 
     var pendingSwitchTabOnStart by remember { mutableStateOf(false) }
@@ -1212,35 +1202,11 @@ fun EasyTierScreen(
                                             )
                                         }
 
-                                        EasyTierSwitchItem(
-                                            title = "无 TUN 模式 (No-TUN)",
-                                            subtitle = "由 Mihomo 接管全局 TUN，EasyTier 使用用户态协议栈避免 VPN 冲突",
-                                            checked = currentProfile.noTun,
-                                            onCheckedChange = { v -> updateCurrent { it.copy(noTun = v) } }
+                                        Text(
+                                            text = "EasyTier 由 mihomo 内核原生托管（type: easytier），TCP/UDP 均支持。无需 SOCKS5 网关，也不再单独占用 VPN 网卡；随全局 VPN 开关启动与停止。",
+                                            fontSize = 12.sp,
+                                            color = AppTheme.colors.textSecondary
                                         )
-
-                                        EasyTierSwitchItem(
-                                            title = "启用 SOCKS5 接入网关",
-                                            subtitle = "在本地暴露 SOCKS5 端口，供 Mihomo 规则分流内网流量",
-                                            checked = currentProfile.socks5Enabled,
-                                            onCheckedChange = { v -> updateCurrent { it.copy(socks5Enabled = v) } }
-                                        )
-
-                                        if (currentProfile.socks5Enabled) {
-                                            OutlinedTextField(
-                                                value = currentProfile.socks5Port.toString(),
-                                                onValueChange = { s ->
-                                                    val p = s.filter { it.isDigit() }.toIntOrNull() ?: 10888
-                                                    updateCurrent { it.copy(socks5Port = p) }
-                                                },
-                                                label = { Text("SOCKS5 监听端口 (本地 127.0.0.1)") },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                singleLine = true,
-                                                colors = appTextFieldColors(),
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(12.dp)
-                                            )
-                                        }
                                     }
                                 }
 
@@ -1811,8 +1777,8 @@ fun EasyTierScreen(
                         launchRestartEasyTier(switchToStatusTab = false)
                     },
                     onStopNetwork = {
-                        EasyTierRepository.stopNetwork()
-                        Toast.makeText(context, "已停止 EasyTier 组网", Toast.LENGTH_SHORT).show()
+                        if (vpnRunning) onToggleVpn()
+                        Toast.makeText(context, "已停止 VPN，EasyTier 出站随之关闭", Toast.LENGTH_SHORT).show()
                     },
                     onNavigateToLogs = onNavigateToLogs
                 )
@@ -2194,7 +2160,7 @@ private fun EasyTierRunningTab(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = if (runtimeState.isRunning) "本机节点运行中" else "组网未启动",
+                                text = if (runtimeState.isRunning) "mihomo 托管运行中" else "组网未启动",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AppTheme.colors.textPrimary
@@ -2203,7 +2169,7 @@ private fun EasyTierRunningTab(
                                 text = if (runtimeState.isRunning) {
                                     "实例: ${runtimeState.runningProfileName} · 已运行 ${runtimeState.uptimeSec}s"
                                 } else {
-                                    "点击下方按钮启动当前选中的组网实例"
+                                    "点击启动 VPN，EasyTier 出站由 mihomo 自动托管"
                                 },
                                 fontSize = 12.sp,
                                 color = AppTheme.colors.textSecondary
@@ -2254,8 +2220,8 @@ private fun EasyTierRunningTab(
                 ) {
                     StatusMetricTile(
                         modifier = Modifier.weight(1f),
-                        label = "SOCKS5 桥接网关",
-                        value = if (runtimeState.isRunning) runtimeState.socks5Portal else "127.0.0.1:${currentProfile.socks5Port}"
+                        label = "桥接方式",
+                        value = "mihomo 原生出站 (TCP+UDP)"
                     )
                     StatusMetricTile(
                         modifier = Modifier.weight(1f),

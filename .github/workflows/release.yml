@@ -50,16 +50,6 @@ jobs:
           echo "ndk.dir=$ANDROID_HOME/ndk/27.2.12479018" >> local.properties
           echo "sdk.dir=$ANDROID_HOME" >> local.properties
 
-      - name: Install Rust + cargo-ndk
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq protobuf-compiler
-          protoc --version
-          curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal
-          . "$HOME/.cargo/env"
-          rustup target add aarch64-linux-android
-          cargo install cargo-ndk --locked
-
       - name: Build mihomo AAR
         env:
           GOSUMDB: off
@@ -68,13 +58,11 @@ jobs:
 
       - name: Run unit tests
         run: |
-          . "$HOME/.cargo/env"
           chmod +x gradlew
           ./gradlew :core:testDebugUnitTest --no-daemon
 
-      - name: Build EasyTier + assemble APK
+      - name: assemble APK
         run: |
-          . "$HOME/.cargo/env"
           chmod +x gradlew
           ./gradlew :app:assembleRelease --no-daemon
 
@@ -100,10 +88,11 @@ jobs:
             MihoTier-*-arm64-release.apk
             MihoTier-*-arm64-release.apk.sha256
           body: |
-            MihoTier fork - native mihomo easytier outbound (TCP+UDP)
+            MihoTier fork - single-core, mihomo-managed EasyTier (TCP+UDP)
 
-            - mihomo: v1.19.34 (native `type: easytier`, udp: true)
-            - EasyTier JNI core: 0897615f (control plane only)
+            - mihomo: v1.19.34 (native `type: easytier` outbound, udp: true)
+            - EasyTier runs inside mihomo (WASM); no separate JNI core
+            - UI controls the shared VPN; EasyTier follows automatically
             - arm64-v8a only, minSdk 24 / targetSdk 36
             - Unsigned APK (Android allows sideload install)
 

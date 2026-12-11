@@ -16,7 +16,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import top.xing2387.mihotier.core.vpn.UnifiedVpnService
-import top.xing2387.mihotier.easytier.EasyTierNative
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -362,23 +361,7 @@ object EasyTierRepository {
                 .apply()
         }
         initialized = true
-        refreshRuntimeStatus()
-        if (_runtimeState.value.isRunning) {
-            _runningProfile.value = _profiles.value.find { it.id == _runtimeState.value.runningProfileId }
-            startStatusPolling()
-        }
-    }
-
-    private fun startStatusPolling() {
-        if (pollingJob?.isActive == true) return
-        pollingJob = repoScope.launch {
-            while (isActive && _runtimeState.value.isRunning) {
-                refreshRuntimeStatus()
-                val alloc = _runtimeState.value.allocatedIpv4
-                val fastPoll = alloc.isBlank() || alloc.contains("DHCP")
-                delay(if (fastPoll) 500L else 1000L)
-            }
-        }
+        refreshManagedState(UnifiedVpnService.isRunning())
     }
 
     fun selectProfile(context: Context, id: String) {
@@ -484,473 +467,156 @@ object EasyTierRepository {
             }
         }
 
-        if (profile.socks5Enabled && profile.socks5Port !in 1024..65535) {
-            return "SOCKS5 代理端口必须在 1024 到 65535 之间"
-        }
-
-        val toml = profile.toTomlString()
-        val tomlErr = validateToml(toml)
-        if (tomlErr.isNotBlank()) {
-            return "TOML 配置校验失败: $tomlErr"
-        }
-
+        // Networking is now hosted by mihomo's native easytier outbound; no local
+        // SOCKS5 port and no JNI TOML validation to check here.
         return ""
     }
 
     fun validateToml(tomlStr: String): String {
-        return try {
-            EasyTierNative.nativeValidateConfig(tomlStr)
-        } catch (e: Throwable) {
-            "JNI 调用失败: ${e.message}"
-        }
+        // Native TOML validation was only needed by the removed JNI EasyTier core.
+        // mihomo's easytier outbound validates the structured config itself.
+        return ""
     }
 
+    /**
+     * EasyTier is now hosted by mihomo's native `type: easytier` outbound and shares
+     * the single UnifiedVpnService lifecycle. There is no separate JNI instance to
+     * start/stop; calling these keeps the old UI call sites working while the real
+     * on/off switch is the global VPN toggle.
+     */
     fun startNetwork(context: Context, profile: EasyTierNetworkProfile): Result<Unit> {
         appContext = context.applicationContext
         updateProfile(context, profile)
-
-        val validationError = validateProfile(profile)
-        if (validationError.isNotBlank()) {
-            Log.e("EasyTierRepo", "Validation error: $validationError")
-            _runtimeState.value = _runtimeState.value.copy(lastError = validationError)
-            return Result.failure(IllegalArgumentException(validationError))
-        }
-
-        // Clean up any previously running instance first to ensure clean state and socket unbinding
-        if (_runtimeState.value.isRunning) {
-            stopNetwork()
-            try {
-                Thread.sleep(150)
-            } catch (_: InterruptedException) {
-            }
-        }
-
-        UnifiedVpnService.resetEasyTierTunSignature()
-
-        val toml = profile.toTomlString()
-        val code = try {
-            EasyTierNative.nativeStartEasyTier(toml)
-        } catch (e: Throwable) {
-            Log.e("EasyTierRepo", "Exception starting EasyTier", e)
-            return Result.failure(e)
-        }
-
-        if (code != 0) {
-            val err = try {
-                EasyTierNative.nativeGetLastError().ifBlank {
-                    "启动 EasyTier 失败 (code=$code)"
-                }
-            } catch (_: Throwable) {
-                "未知错误 (code=$code)"
-            }
-            Log.e("EasyTierRepo", "nativeStartEasyTier failed ($code): $err")
-            _runtimeState.value = _runtimeState.value.copy(lastError = err)
-            return Result.failure(IllegalStateException(err))
-        }
-
+        selectProfile(context, profile.id)
         _runningProfile.value = profile.copy()
-        lastTrafficSampleTimeMs = 0L
-        lastRxTotalBytes = 0L
-        lastTxTotalBytes = 0L
         val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        val startLog = "[$timeStr] [INFO] EasyTier 组网实例启动: ${profile.instanceName}"
-        val initialLogs = synchronized(historicalLogs) {
+        val log = "[$timeStr] [INFO] EasyTier 已交由 mihomo 托管，等待 VPN 启动后按需连接: ${profile.instanceName}"
+        synchronized(historicalLogs) {
             historicalLogs.clear()
-            seenRawEvents.clear()
-            historicalLogs.add(startLog)
-            historicalLogs.toList()
+            historicalLogs.add(log)
         }
         _runtimeState.value = _runtimeState.value.copy(
-            isRunning = true,
             runningProfileId = profile.id,
             runningProfileName = profile.instanceName,
-            rxSpeed = 0L,
-            txSpeed = 0L,
-            rxTotalBytes = 0L,
-            txTotalBytes = 0L,
-            eventLogs = initialLogs,
+            eventLogs = synchronized(historicalLogs) { historicalLogs.toList() },
             lastError = ""
         )
-        refreshRuntimeStatus(profile)
-        startStatusPolling()
-        try {
-            val intent = Intent(context, UnifiedVpnService::class.java).apply {
-                action = UnifiedVpnService.ACTION_SYNC_EASYTIER_TUN
-            }
-            context.startService(intent)
-        } catch (_: Throwable) {
-        }
+        // Ensure mihomo config reflects the newly selected profile if VPN is already up.
+        UnifiedVpnService.reloadIfRunning(context)
         return Result.success(Unit)
     }
 
     fun stopNetwork(): Result<Unit> {
-        return try {
-            pollingJob?.cancel()
-            pollingJob = null
-            lastTrafficSampleTimeMs = 0L
-            lastRxTotalBytes = 0L
-            lastTxTotalBytes = 0L
-            _runningProfile.value = null
-            UnifiedVpnService.resetEasyTierTunSignature()
-            EasyTierNative.nativeStopEasyTier()
-            val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-            val remainingLogs = synchronized(historicalLogs) {
-                historicalLogs.add("[$timeStr] [INFO] 已停止 EasyTier 组网实例")
-                while (historicalLogs.size > 1000) historicalLogs.removeAt(0)
-                historicalLogs.toList()
-            }
-            _runtimeState.value = EasyTierRuntimeState(
-                isRunning = false,
-                runningProfileId = null,
-                eventLogs = remainingLogs
-            )
-            appContext?.let { ctx ->
-                try {
-                    val intent = Intent(ctx, UnifiedVpnService::class.java).apply {
-                        action = UnifiedVpnService.ACTION_SYNC_EASYTIER_TUN
-                    }
-                    ctx.startService(intent)
-                } catch (_: Throwable) {
-                }
-            }
-            Result.success(Unit)
-        } catch (e: Throwable) {
-            Result.failure(e)
-        }
+        _runningProfile.value = null
+        val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        val log = "[$timeStr] [INFO] EasyTier 已停止托管（mihomo 出站随 VPN 关闭）"
+        synchronized(historicalLogs) { historicalLogs.add(log) }
+        _runtimeState.value = EasyTierRuntimeState(
+            eventLogs = synchronized(historicalLogs) { historicalLogs.toList() }
+        )
+        return Result.success(Unit)
     }
 
     fun restartNetwork(context: Context, profile: EasyTierNetworkProfile): Result<Unit> {
-        val validationErr = validateProfile(profile)
-        if (validationErr.isNotBlank()) {
-            _runtimeState.value = _runtimeState.value.copy(lastError = validationErr)
-            return Result.failure(IllegalArgumentException(validationErr))
-        }
-        stopNetwork()
-        try {
-            Thread.sleep(150)
-        } catch (_: InterruptedException) {
-        }
+        updateProfile(context, profile)
+        UnifiedVpnService.reloadIfRunning(context)
         return startNetwork(context, profile)
     }
 
-    fun refreshRuntimeStatus(activeProfile: EasyTierNetworkProfile? = null) {
-        try {
-            val statusJsonStr = EasyTierNative.nativeGetNodeStatus()
-            val json = JSONObject(statusJsonStr)
-            val running = json.optBoolean("running", false)
-            if (!running) {
-                lastTrafficSampleTimeMs = 0L
-                lastRxTotalBytes = 0L
-                lastTxTotalBytes = 0L
-                val err = json.optString("error_msg", "")
-                _runtimeState.value = _runtimeState.value.copy(
-                    isRunning = false,
-                    runningProfileId = null,
-                    rxSpeed = 0L,
-                    txSpeed = 0L,
-                    rxTotalBytes = 0L,
-                    txTotalBytes = 0L,
-                    lastError = err.ifBlank { _runtimeState.value.lastError }
-                )
-                return
+    /**
+     * Reflect mihomo-managed state. `vpnRunning` comes from UnifiedVpnService; the
+     * easytier outbound itself is lazy-started by mihomo on first matching traffic.
+     */
+    fun refreshManagedState(vpnRunning: Boolean) {
+        val profile = _runningProfile.value
+            ?: _profiles.value.find { it.id == _selectedProfileId.value }
+            ?: _profiles.value.firstOrNull()
+        val wasRunning = _runtimeState.value.isRunning
+        _runtimeState.value = _runtimeState.value.copy(
+            isRunning = vpnRunning,
+            runningProfileId = if (vpnRunning) (profile?.id ?: _runtimeState.value.runningProfileId) else null,
+            runningProfileName = if (vpnRunning) (profile?.instanceName ?: "easytier") else "",
+            networkName = if (vpnRunning) (profile?.networkName ?: "easytier") else "",
+            hostname = if (vpnRunning) (profile?.hostname?.ifBlank { "MihoTier-Android" } ?: "MihoTier-Android") else "",
+            // No JNI: virtual IP is assigned inside mihomo; show the configured hint instead.
+            allocatedIpv4 = if (vpnRunning && profile?.dhcp == false && profile.virtualIpv4.isNotBlank())
+                "${profile.virtualIpv4}/${profile.networkLength}"
+            else if (vpnRunning) "由 mihomo 动态分配"
+            else "未分配",
+            socks5Portal = "mihomo 托管（无 SOCKS5）",
+            natType = "由 mihomo 管理",
+            uptimeSec = if (vpnRunning) _runtimeState.value.uptimeSec else 0L,
+            // Peers/routes are not exposed by mihomo's API; keep empty instead of stale JNI data.
+            peers = emptyList(),
+            routes = emptyList(),
+            lastError = ""
+        )
+        if (vpnRunning && !wasRunning) {
+            val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+            synchronized(historicalLogs) {
+                historicalLogs.add("[$timeStr] [INFO] mihomo VPN 已启动，EasyTier 出站待命（有内网流量即连接）")
             }
-
-            val profile = activeProfile
-                ?: _profiles.value.find { it.id == _runtimeState.value.runningProfileId }
-                ?: _profiles.value.find { it.id == _selectedProfileId.value }
-
-            val rawIpv4 = json.optString("ipv4", "")
-            val isDhcp = json.optBoolean("dhcp", profile?.dhcp == true)
-            val ipv4 = if (rawIpv4.isNotBlank()) {
-                rawIpv4
-            } else if (isDhcp) {
-                "DHCP 协商中..."
-            } else if (!profile?.virtualIpv4.isNullOrBlank()) {
-                "${profile?.virtualIpv4}/${profile?.networkLength ?: 24}"
-            } else {
-                "未配置静态 IP"
-            }
-
-            val networkName = json.optString("network_name", profile?.networkName ?: "easytier")
-            val hostname = json.optString("hostname", "").ifBlank {
-                profile?.hostname?.ifBlank { "MihoTier-Android" } ?: "MihoTier-Android"
-            }
-            val socks5Portal = json.optString("socks5_portal", "").ifBlank {
-                if (profile?.socks5Enabled == true) "socks5://127.0.0.1:${profile.socks5Port}" else "未启用"
-            }
-            val natType = json.optString("nat_type", "Unknown")
-            val uptimeSec = json.optLong("uptime_sec", 0L)
-            val totalRxBytes = json.optLong("total_rx_bytes", 0L).coerceAtLeast(0L)
-            val totalTxBytes = json.optLong("total_tx_bytes", 0L).coerceAtLeast(0L)
-            val errorMsg = json.optString("error_msg", "")
-
-            val nowMs = System.currentTimeMillis()
-            val prevSampleMs = lastTrafficSampleTimeMs
-            val elapsedMs = nowMs - prevSampleMs
-            val (rxSpeed, txSpeed) = if (prevSampleMs <= 0L) {
-                lastTrafficSampleTimeMs = nowMs
-                lastRxTotalBytes = totalRxBytes
-                lastTxTotalBytes = totalTxBytes
-                0L to 0L
-            } else if (elapsedMs >= 400L) {
-                val rDiff = (totalRxBytes - lastRxTotalBytes).coerceAtLeast(0L)
-                val tDiff = (totalTxBytes - lastTxTotalBytes).coerceAtLeast(0L)
-                val rSpd = rDiff * 1000L / elapsedMs
-                val tSpd = tDiff * 1000L / elapsedMs
-                lastTrafficSampleTimeMs = nowMs
-                lastRxTotalBytes = totalRxBytes
-                lastTxTotalBytes = totalTxBytes
-                rSpd to tSpd
-            } else {
-                _runtimeState.value.rxSpeed to _runtimeState.value.txSpeed
-            }
-
-            val peersArray = json.optJSONArray("peers") ?: JSONArray()
-            val peerNodes = mutableListOf<EasyTierPeerNodeInfo>()
-
-            for (i in 0 until peersArray.length()) {
-                val pObj = peersArray.optJSONObject(i) ?: continue
-                peerNodes.add(
-                    EasyTierPeerNodeInfo(
-                        peerId = pObj.optString("peer_id", ""),
-                        hostname = pObj.optString("hostname", "unknown"),
-                        virtualIpv4 = pObj.optString("ipv4", ""),
-                        tunnelProto = pObj.optString("tunnel_proto", "UDP"),
-                        natType = pObj.optString("nat_type", "Unknown"),
-                        latencyMs = pObj.optInt("latency_ms", 0),
-                        lossRate = pObj.optString("loss_rate", "0.0%"),
-                        rxBytes = pObj.optString("rx_bytes", "0 B"),
-                        txBytes = pObj.optString("tx_bytes", "0 B"),
-                        isRelay = pObj.optBoolean("is_relay", false),
-                        isPublicServer = pObj.optBoolean("is_public_server", false)
-                    )
-                )
-            }
-
-            val routesArray = json.optJSONArray("routes") ?: JSONArray()
-            val routeItems = mutableListOf<EasyTierRouteItem>()
-            for (i in 0 until routesArray.length()) {
-                val rObj = routesArray.optJSONObject(i) ?: continue
-                val cidrs = mutableListOf<String>()
-                rObj.optJSONArray("proxy_cidrs")?.let { ca ->
-                    for (j in 0 until ca.length()) {
-                        val c = ca.optString(j)
-                        if (c.isNotBlank()) cidrs.add(c)
-                    }
-                }
-                routeItems.add(
-                    EasyTierRouteItem(
-                        peerId = rObj.optString("peer_id", ""),
-                        hostname = rObj.optString("hostname", ""),
-                        ipv4 = rObj.optString("ipv4", ""),
-                        nextHop = rObj.optString("next_hop", ""),
-                        cost = rObj.optInt("cost", 1),
-                        proxyCidrs = cidrs
-                    )
-                )
-            }
-
-            // Persist discovered virtual IPv4 and proxy CIDRs for immediate VPN routing on startup
-            appContext?.let { ctx ->
-                val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val editor = prefs.edit()
-                var changed = false
-                if (normalizeToNetworkCidr(rawIpv4) != null) {
-                    val profileKey = if (profile != null) "${KEY_LAST_ALLOCATED_IPV4}_${profile.id}" else KEY_LAST_ALLOCATED_IPV4
-                    if (prefs.getString(profileKey, null) != rawIpv4) {
-                        editor.putString(profileKey, rawIpv4)
-                        editor.putString(KEY_LAST_ALLOCATED_IPV4, rawIpv4)
-                        changed = true
-                    }
-                }
-                val discoveredProxyCidrs = routeItems.flatMap { it.proxyCidrs }.distinct()
-                if (discoveredProxyCidrs.isNotEmpty()) {
-                    val joined = discoveredProxyCidrs.joinToString(",")
-                    if (prefs.getString(KEY_LAST_PROXY_CIDRS, null) != joined) {
-                        editor.putString(KEY_LAST_PROXY_CIDRS, joined)
-                        changed = true
-                    }
-                }
-                if (changed) editor.apply()
-            }
-
-            val eventsArray = json.optJSONArray("events") ?: JSONArray()
-            val rawEventsInChronologicalOrder = mutableListOf<String>()
-            // Rust event_journal uses push_front, so index 0 is newest.
-            // Reverse iteration ensures chronological order (oldest to newest).
-            for (i in eventsArray.length() - 1 downTo 0) {
-                val raw = eventsArray.optString(i)
-                if (raw.isNotBlank()) {
-                    rawEventsInChronologicalOrder.add(raw)
-                }
-            }
-
-            val finalLogs = synchronized(historicalLogs) {
-                for (raw in rawEventsInChronologicalOrder) {
-                    if (seenRawEvents.add(raw)) {
-                        historicalLogs.add(formatEasyTierEvent(raw))
-                    }
-                }
-                if (errorMsg.isNotBlank()) {
-                    val lastLog = historicalLogs.lastOrNull()
-                    if (lastLog == null || !lastLog.endsWith("[ERROR] $errorMsg")) {
-                        val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-                        historicalLogs.add("[$timeStr] [ERROR] $errorMsg")
-                    }
-                }
-                while (historicalLogs.size > 1000) {
-                    historicalLogs.removeAt(0)
-                }
-                while (seenRawEvents.size > 500) {
-                    val it = seenRawEvents.iterator()
-                    if (it.hasNext()) {
-                        it.next()
-                        it.remove()
-                    }
-                }
-                historicalLogs.toList()
-            }
-
-            Log.d(
-                "EasyTierRepo",
-                "Status: ipv4=$ipv4, peers=${peerNodes.size}, routes=${routeItems.size}, events=${finalLogs.size}, err=$errorMsg"
+            _runtimeState.value = _runtimeState.value.copy(
+                eventLogs = synchronized(historicalLogs) { historicalLogs.toList() }
             )
-
-            _runtimeState.value = EasyTierRuntimeState(
-                isRunning = true,
-                runningProfileId = profile?.id ?: _runtimeState.value.runningProfileId,
-                runningProfileName = profile?.instanceName ?: _runtimeState.value.runningProfileName,
-                allocatedIpv4 = ipv4,
-                networkName = networkName,
-                hostname = hostname,
-                socks5Portal = socks5Portal,
-                natType = natType,
-                uptimeSec = uptimeSec,
-                rxSpeed = rxSpeed,
-                txSpeed = txSpeed,
-                rxTotalBytes = totalRxBytes,
-                txTotalBytes = totalTxBytes,
-                peers = peerNodes,
-                routes = routeItems,
-                eventLogs = finalLogs,
-                lastError = errorMsg
+        } else if (!vpnRunning && wasRunning) {
+            val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+            synchronized(historicalLogs) {
+                historicalLogs.add("[$timeStr] [INFO] mihomo VPN 已停止，EasyTier 出站关闭")
+            }
+            _runtimeState.value = _runtimeState.value.copy(
+                eventLogs = synchronized(historicalLogs) { historicalLogs.toList() }
             )
-        } catch (e: Throwable) {
-            Log.e("EasyTierRepo", "refreshRuntimeStatus error", e)
         }
     }
+
+    /** Kept for old call sites; state is driven by refreshManagedState now. */
+    fun refreshRuntimeStatus(activeProfile: EasyTierNetworkProfile? = null) {
+        refreshManagedState(UnifiedVpnService.isRunning())
+    }
+
 
     /**
      * Compute active EasyTier SOCKS5 port and normalized virtual LAN / subnet proxy CIDRs
      * so Mihomo and UnifiedVpnService can automatically route EasyTier traffic.
      */
+    /**
+     * Static bridge routing for mihomo's native easytier outbound.
+     * CIDRs come from user configuration (proxyCidrs + static IPv4), no JNI runtime state.
+     */
     fun getBridgeRoutingInfo(context: Context): EasyTierBridgeRoutingInfo {
         init(context)
-        val state = _runtimeState.value
-        val profile = _profiles.value.find { it.id == state.runningProfileId }
+        val profile = _runningProfile.value
             ?: _profiles.value.find { it.id == _selectedProfileId.value }
             ?: _profiles.value.firstOrNull()
 
-        val portalPort = state.socks5Portal
-            .substringAfterLast(":", "")
-            .trim()
-            .toIntOrNull()
-        val socks5Port = portalPort ?: (profile?.socks5Port ?: 10888)
-        val enabled = state.isRunning && (profile?.socks5Enabled != false) && (socks5Port in 1..65535)
-
         val cidrs = LinkedHashSet<Pair<String, Int>>()
+        if (profile != null && !profile.dhcp && profile.virtualIpv4.isNotBlank()) {
+            normalizeToNetworkCidr("${profile.virtualIpv4}/${profile.networkLength}")?.let { cidrs.add(it) }
+        }
+        profile?.proxyCidrs?.forEach { c ->
+            normalizeToNetworkCidr(c)?.let { cidrs.add(it) }
+        }
+        // Also honor previously discovered CIDRs persisted by older versions.
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-        // 1. Live allocated IPv4 (DHCP or static)
-        normalizeToNetworkCidr(state.allocatedIpv4, defaultPrefix = profile?.networkLength ?: 24)?.let {
-            cidrs.add(it)
-        }
-
-        // 2. Live peer virtual IPs and route IPs / proxy CIDRs
-        state.peers.forEach { peer ->
-            normalizeToNetworkCidr(peer.virtualIpv4, defaultPrefix = 24)?.let { cidrs.add(it) }
-        }
-        state.routes.forEach { route ->
-            normalizeToNetworkCidr(route.ipv4, defaultPrefix = 24)?.let { cidrs.add(it) }
-            route.proxyCidrs.forEach { proxyCidr ->
-                normalizeToNetworkCidr(proxyCidr, defaultPrefix = 32)?.let { cidrs.add(it) }
-            }
-        }
-
-        // 3. Profile static IPv4 or last persisted DHCP IPv4 (so VPN start before DHCP completes still routes properly)
-        if (profile != null && !profile.dhcp) {
-            normalizeToNetworkCidr("${profile.virtualIpv4}/${profile.networkLength}")?.let {
-                cidrs.add(it)
-            }
-        } else {
-            val profileKey = if (profile != null) "${KEY_LAST_ALLOCATED_IPV4}_${profile.id}" else KEY_LAST_ALLOCATED_IPV4
-            val savedDhcpIp = prefs.getString(profileKey, null) ?: prefs.getString(KEY_LAST_ALLOCATED_IPV4, null)
-            if (!savedDhcpIp.isNullOrBlank()) {
-                normalizeToNetworkCidr(savedDhcpIp)?.let { cidrs.add(it) }
-            }
-        }
-
-        // 4. Profile proxyCidrs and last persisted peer proxyCidrs
-        profile?.proxyCidrs?.forEach { proxyCidr ->
-            normalizeToNetworkCidr(proxyCidr, defaultPrefix = 24)?.let { cidrs.add(it) }
-        }
         prefs.getString(KEY_LAST_PROXY_CIDRS, null)
             ?.split(",")
             ?.filter { it.isNotBlank() }
-            ?.forEach { proxyCidr ->
-                normalizeToNetworkCidr(proxyCidr, defaultPrefix = 32)?.let { cidrs.add(it) }
-            }
+            ?.forEach { c -> normalizeToNetworkCidr(c)?.let { cidrs.add(it) } }
 
         return EasyTierBridgeRoutingInfo(
-            enabled = enabled && cidrs.isNotEmpty(),
-            socks5Port = socks5Port,
+            enabled = profile != null && cidrs.isNotEmpty(),
+            socks5Port = profile?.socks5Port ?: 10888,
             cidrs = cidrs.toList()
         )
     }
 
     /**
-     * Computes the standalone Android TUN configuration for EasyTier when Mihomo is NOT running.
+     * No standalone JNI TUN exists anymore. EasyTier runs inside mihomo and shares
+     * the single VPN TUN, so this always reports disabled.
      */
-    fun getStandaloneTunConfig(context: Context): EasyTierStandaloneTunConfig {
-        init(context)
-        val state = _runtimeState.value
-        if (!state.isRunning) return EasyTierStandaloneTunConfig(enabled = false)
-
-        val profile = _profiles.value.find { it.id == state.runningProfileId }
-            ?: _profiles.value.find { it.id == _selectedProfileId.value }
-            ?: _profiles.value.firstOrNull()
-
-        val defaultPrefix = profile?.networkLength ?: 24
-        val hostAndPrefix = parseHostIpAndPrefix(state.allocatedIpv4, defaultPrefix = defaultPrefix)
-            ?: if (profile != null && !profile.dhcp) {
-                parseHostIpAndPrefix("${profile.virtualIpv4}/${profile.networkLength}", defaultPrefix = defaultPrefix)
-            } else {
-                null
-            }
-            ?: return EasyTierStandaloneTunConfig(enabled = false)
-
-        val (localIp, prefixLen) = hostAndPrefix
-        val routes = LinkedHashSet<Pair<String, Int>>()
-        normalizeToNetworkCidr("$localIp/$prefixLen")?.let { routes.add(it) }
-        state.routes.forEach { route ->
-            normalizeToNetworkCidr(route.ipv4, defaultPrefix = prefixLen)?.let { routes.add(it) }
-            route.proxyCidrs.forEach { proxyCidr ->
-                normalizeToNetworkCidr(proxyCidr, defaultPrefix = 32)?.let { routes.add(it) }
-            }
-        }
-        profile?.proxyCidrs?.forEach { proxyCidr ->
-            normalizeToNetworkCidr(proxyCidr, defaultPrefix = 24)?.let { routes.add(it) }
-        }
-
-        val mtu = (profile?.mtu ?: 1380).coerceIn(1280, 9000)
-        return EasyTierStandaloneTunConfig(
-            enabled = true,
-            localIp = localIp,
-            prefixLength = prefixLen,
-            mtu = mtu,
-            routes = routes.toList()
-        )
-    }
+    fun getStandaloneTunConfig(context: Context): EasyTierStandaloneTunConfig =
+        EasyTierStandaloneTunConfig(enabled = false)
 
     /**
      * Parses a host IPv4 address and prefix (e.g. "10.126.126.2/24" -> "10.126.126.2" to 24)

@@ -162,9 +162,12 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     composable("easytier") {
+                        val etVpnRunning by isVpnRunning.collectAsState()
                         EasyTierScreen(
                             onNavigateBack = { navController.popBackStack() },
-                            onNavigateToLogs = { navController.navigate("easytier_logs") }
+                            onNavigateToLogs = { navController.navigate("easytier_logs") },
+                            vpnRunning = etVpnRunning,
+                            onToggleVpn = { toggleVpn() }
                         )
                     }
                     composable("easytier_logs") {

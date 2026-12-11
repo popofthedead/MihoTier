@@ -127,62 +127,20 @@ fun AppSelectionScreen(
     var easyTierTargetRunning by remember { mutableStateOf<Boolean?>(null) }
 
     fun startEasyTierNow() {
-        if (isEasyTierTransitioning) return
-        val profile = currentEasyTierProfile
-        if (profile == null) {
-            Toast.makeText(context, "未找到 EasyTier 配置", Toast.LENGTH_SHORT).show()
-            return
-        }
-        isEasyTierTransitioning = true
-        easyTierTargetRunning = true
-        coroutineScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                EasyTierRepository.startNetwork(context, profile)
-            }
-            isEasyTierTransitioning = false
-            easyTierTargetRunning = null
-            if (res.isSuccess) {
-                Toast.makeText(context, "EasyTier 已启动", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(
-                    context,
-                    "启动失败: ${res.exceptionOrNull()?.message ?: "配置有误"}",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-    }
-
-    val easyTierVpnPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            startEasyTierNow()
-        } else {
-            Toast.makeText(context, "未授予 VPN 权限，无法建立虚拟网卡", Toast.LENGTH_SHORT).show()
-        }
+        // EasyTier is mihomo-managed: select profile and toggle the shared VPN.
+        currentEasyTierProfile?.let { EasyTierRepository.selectProfile(context, it.id) }
+        if (!isRunning) onToggleVpn()
+        Toast.makeText(context, "EasyTier 由 mihomo 随 VPN 启动", Toast.LENGTH_SHORT).show()
     }
 
     fun onToggleEasyTier() {
         if (isEasyTierTransitioning) return
-        if (easyTierRuntime.isRunning) {
-            isEasyTierTransitioning = true
-            easyTierTargetRunning = false
-            coroutineScope.launch {
-                withContext(Dispatchers.IO) {
-                    EasyTierRepository.stopNetwork()
-                }
-                isEasyTierTransitioning = false
-                easyTierTargetRunning = null
-                Toast.makeText(context, "EasyTier 已停止", Toast.LENGTH_SHORT).show()
-            }
+        if (isRunning) {
+            onToggleVpn()
+            Toast.makeText(context, "已停止 VPN，EasyTier 出站随之关闭", Toast.LENGTH_SHORT).show()
         } else {
-            val prepareIntent = VpnService.prepare(context)
-            if (prepareIntent != null) {
-                easyTierVpnPermissionLauncher.launch(prepareIntent)
-            } else {
-                startEasyTierNow()
-            }
+            EasyTierRepository.selectProfile(context, currentEasyTierProfile?.id ?: "")
+            onToggleVpn()
         }
     }
 

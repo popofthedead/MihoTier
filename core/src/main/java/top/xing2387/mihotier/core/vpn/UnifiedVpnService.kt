@@ -26,8 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import mobile.Mobile
 import okhttp3.MediaType.Companion.toMediaType
@@ -43,17 +41,13 @@ import top.xing2387.mihotier.core.config.ConfigManager
 import top.xing2387.mihotier.core.config.EasyTierRepository
 import top.xing2387.mihotier.core.config.NetworkSettingsRepository
 import top.xing2387.mihotier.core.config.ProfileRepository
-import top.xing2387.mihotier.easytier.EasyTierNative
-import top.xing2387.mihotier.easytier.SocketProtectCallback
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
-class UnifiedVpnService : VpnService(), SocketProtectCallback {
+class UnifiedVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
-    private var easyTierVpnInterface: ParcelFileDescriptor? = null
-    private val tunMutex = Mutex()
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -62,9 +56,6 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
         _isRunning.value = running
         _isServiceRunning.value = running
     }
-
-    private val _isEasyTierTunActive = MutableStateFlow(false)
-    val isEasyTierTunActive: StateFlow<Boolean> = _isEasyTierTunActive.asStateFlow()
 
     data class TrafficStats(
         val upSpeed: Long = 0L,
@@ -99,11 +90,7 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
     private var isForegroundActive: Boolean = false
 
     @Volatile
-    private var appliedEasyTierSignature: String = ""
-
     @Volatile
-    private var appliedEasyTierStandaloneSignature: String = ""
-
     @Volatile
     private var isRestartingVpn: Boolean = false
 
@@ -130,22 +117,9 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
         Log.i(TAG, "UnifiedVpnService created")
         EasyTierRepository.init(this)
         serviceScope.launch {
-            EasyTierRepository.runtimeState.collect { etState ->
-                if (_isRunning.value && !isRestartingVpn) {
-                    val info = EasyTierRepository.getBridgeRoutingInfo(this@UnifiedVpnService)
-                    val newSig = "${info.enabled}:${info.socks5Port}:${info.cidrStrings.sorted().joinToString(",")}"
-                    if (newSig != appliedEasyTierSignature) {
-                        Log.i(TAG, "EasyTier routing changed ($appliedEasyTierSignature -> $newSig), reloading VPN")
-                        restartVpn()
-                    }
-                } else if (!_isRunning.value && !isRestartingVpn) {
-                    syncEasyTierStandaloneTun()
-                }
-                if (_isRunning.value || etState.isRunning) {
-                    ensureTrafficPollingStarted()
-                } else if (!isRestartingVpn) {
-                    stopTrafficPollingAndNotification()
-                }
+            _isRunning.collect { running ->
+                EasyTierRepository.refreshManagedState(running)
+                if (running) ensureTrafficPollingStarted()
             }
         }
     }
@@ -164,16 +138,7 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
             ACTION_STOP_VPN -> stopVpn()
             ACTION_RESTART_VPN -> restartVpn()
             ACTION_SYNC_EASYTIER_TUN -> {
-                serviceScope.launch {
-                    if (!_isRunning.value && !isRestartingVpn) {
-                        syncEasyTierStandaloneTun()
-                    }
-                    if (_isRunning.value || EasyTierRepository.runtimeState.value.isRunning) {
-                        ensureTrafficPollingStarted()
-                    } else if (!isRestartingVpn) {
-                        stopTrafficPollingAndNotification()
-                    }
-                }
+                // No standalone JNI TUN anymore; EasyTier is mihomo-managed.
             }
         }
         return START_STICKY
@@ -212,17 +177,10 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
         setRunningState(true)
 
         EasyTierRepository.init(this@UnifiedVpnService)
-        val initialBridge = EasyTierRepository.getBridgeRoutingInfo(this@UnifiedVpnService)
-        appliedEasyTierSignature = "${initialBridge.enabled}:${initialBridge.socks5Port}:${initialBridge.cidrStrings.sorted().joinToString(",")}"
-
         try {
-            // If EasyTier was directly holding the Android TUN fd, detach and close it first
-            stopEasyTierStandaloneTun()
-
             // 3. Start Mihomo/Sing-box Core
             ProfileRepository.init(this@UnifiedVpnService)
             val easyTierBridge = EasyTierRepository.getBridgeRoutingInfo(this@UnifiedVpnService)
-            appliedEasyTierSignature = "${easyTierBridge.enabled}:${easyTierBridge.socks5Port}:${easyTierBridge.cidrStrings.sorted().joinToString(",")}"
 
             val configStr = ConfigManager.getConfig(this@UnifiedVpnService)
             val configuredMode = ConfigManager.getConfiguredClashMode(this@UnifiedVpnService)
@@ -276,7 +234,7 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
                     }
                 }
                 if (easyTierBridge.cidrs.isNotEmpty()) {
-                    Log.i(TAG, "EasyTier VPN routes active: ${easyTierBridge.cidrStrings} -> mihomo native easytier outbound")
+                    Log.i(TAG, "EasyTier routes (mihomo-managed): ${easyTierBridge.cidrStrings} -> type: easytier outbound")
                 }
 
                 // Allow apps to bypass VPN
@@ -748,105 +706,6 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
         }
     }
 
-    private suspend fun stopEasyTierStandaloneTun() {
-        tunMutex.lock()
-        try {
-            stopEasyTierStandaloneTunLocked()
-        } finally {
-            tunMutex.unlock()
-        }
-    }
-
-    private fun stopEasyTierStandaloneTunLocked() {
-        if (_isEasyTierTunActive.value || easyTierVpnInterface != null) {
-            Log.i(TAG, "Stopping EasyTier Standalone TUN")
-            _isEasyTierTunActive.value = false
-            appliedEasyTierStandaloneSignature = ""
-            try {
-                EasyTierNative.nativeSetTunFd(0)
-            } catch (e: Throwable) {
-                Log.w(TAG, "nativeSetTunFd(0) error", e)
-            }
-            try {
-                easyTierVpnInterface?.close()
-            } catch (e: Exception) {
-                Log.w(TAG, "Error closing easyTierVpnInterface", e)
-            }
-            easyTierVpnInterface = null
-        }
-    }
-
-    private suspend fun syncEasyTierStandaloneTun() {
-        tunMutex.lock()
-        try {
-            if (_isRunning.value || isRestartingVpn) return
-            val cfg = EasyTierRepository.getStandaloneTunConfig(this@UnifiedVpnService)
-            if (!cfg.enabled) {
-                stopEasyTierStandaloneTunLocked()
-                return
-            }
-            val sig = "${cfg.localIp}/${cfg.prefixLength}:${cfg.mtu}:${cfg.routes.joinToString(",") { "${it.first}/${it.second}" }}"
-            if (_isEasyTierTunActive.value && easyTierVpnInterface != null && sig == appliedEasyTierStandaloneSignature) {
-                return
-            }
-            if (!_isEasyTierTunActive.value && easyTierVpnInterface != null && sig == appliedEasyTierStandaloneSignature) {
-                val fd = easyTierVpnInterface?.fd ?: -1
-                if (fd > 0) {
-                    val retryRes = EasyTierNative.nativeSetTunFd(fd)
-                    if (retryRes == 0) {
-                        _isEasyTierTunActive.value = true
-                        Log.i(TAG, "EasyTier nativeSetTunFd retry succeeded: fd=$fd")
-                        return
-                    }
-                }
-            }
-            if (VpnService.prepare(this@UnifiedVpnService) != null) {
-                Log.w(TAG, "VPN permission not granted yet; waiting for user approval before establishing EasyTier Standalone TUN")
-                return
-            }
-            stopEasyTierStandaloneTunLocked()
-            try {
-                val builder = Builder()
-                    .setSession("EasyTier VPN")
-                    .setMtu(cfg.mtu)
-                    .addAddress(cfg.localIp, cfg.prefixLength)
-                for ((addr, prefix) in cfg.routes) {
-                    try {
-                        builder.addRoute(addr, prefix)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Failed to add EasyTier standalone route $addr/$prefix", e)
-                    }
-                }
-                try {
-                    builder.addDisallowedApplication(packageName)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to disallow self package on EasyTier TUN", e)
-                }
-                val pfd = builder.establish()
-                if (pfd != null) {
-                    easyTierVpnInterface = pfd
-                    val fd = pfd.fd
-                    val res = EasyTierNative.nativeSetTunFd(fd)
-                    if (res == 0) {
-                        appliedEasyTierStandaloneSignature = sig
-                        _isEasyTierTunActive.value = true
-                        Log.i(TAG, "EasyTier Standalone TUN established: ip=${cfg.localIp}/${cfg.prefixLength}, routes=${cfg.routes}, fd=$fd, attachRes=$res")
-                    } else {
-                        Log.w(TAG, "EasyTier nativeSetTunFd($fd) failed with code $res, will retry on next tick")
-                        appliedEasyTierStandaloneSignature = ""
-                        _isEasyTierTunActive.value = false
-                    }
-                } else {
-                    Log.e(TAG, "builder.establish() returned null for EasyTier Standalone TUN")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to establish EasyTier Standalone TUN", e)
-            }
-        } finally {
-            tunMutex.unlock()
-        }
-    }
-
     private fun stopVpn() {
         if (!_isRunning.value) return
         serviceScope.launch {
@@ -876,13 +735,8 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
         }
 
         if (shouldStopSelf) {
-            if (EasyTierRepository.runtimeState.value.isRunning && VpnService.prepare(this@UnifiedVpnService) == null) {
-                syncEasyTierStandaloneTun()
-                ensureTrafficPollingStarted()
-            } else {
-                stopTrafficPollingAndNotification()
-                stopSelf()
-            }
+            stopTrafficPollingAndNotification()
+            stopSelf()
         }
     }
 
@@ -893,25 +747,11 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
     }
 
     private fun handleVpnRevoked() {
-        if (!_isRunning.value && !_isEasyTierTunActive.value && !isForegroundActive) return
+        if (!_isRunning.value && !isForegroundActive) return
         Log.i(TAG, "Handling VPN revoke: stopping Mihomo core, clearing notification, and stopping service")
         setRunningState(false)
-        _isEasyTierTunActive.value = false
-        appliedEasyTierStandaloneSignature = ""
 
         stopTrafficPollingAndNotification()
-
-        try {
-            EasyTierNative.nativeSetTunFd(0)
-        } catch (e: Throwable) {
-            Log.w(TAG, "nativeSetTunFd(0) error on revoke", e)
-        }
-        try {
-            easyTierVpnInterface?.close()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error closing easyTierVpnInterface on revoke", e)
-        }
-        easyTierVpnInterface = null
 
         try {
             Mobile.stop()
@@ -935,9 +775,6 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
             Mobile.stop()
         } catch (_: Exception) {}
         vpnInterface = null
-        runBlocking {
-            stopEasyTierStandaloneTun()
-        }
         cancelNotification()
         serviceScope.cancel()
     }
@@ -960,10 +797,7 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
         private var activeService: UnifiedVpnService? = null
 
         fun resetEasyTierTunSignature() {
-            activeService?.let { service ->
-                service.appliedEasyTierStandaloneSignature = ""
-                service._isEasyTierTunActive.value = false
-            }
+            // No standalone TUN anymore; kept as no-op for compatibility.
         }
 
         private val _isServiceRunning = MutableStateFlow(false)

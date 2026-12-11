@@ -21,7 +21,6 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
-    implementation(project(":easytier"))
     api(files("libs/mihomo.aar"))
     implementation(libs.okhttp)
     testImplementation(libs.junit)

@@ -42,7 +42,8 @@ object EasyTierProxyYaml {
     fun buildProxyBlock(
         proxyName: String,
         profile: EasyTierNetworkProfile?,
-        peers: List<String>
+        peers: List<String>,
+        proxyNetworks: List<String> = emptyList()
     ): String = buildString {
         appendLine("- name: \"$proxyName\"")
         appendLine("  type: easytier")
@@ -58,6 +59,10 @@ object EasyTierProxyYaml {
         appendLine("  no-listener: true")
         appendLine("  peers:")
         peers.forEach { appendLine("    - \"${escapeYamlValue(it)}\"") }
+        if (proxyNetworks.isNotEmpty()) {
+            appendLine("  proxy-networks:")
+            proxyNetworks.forEach { appendLine("    - \"${escapeYamlValue(it)}\"") }
+        }
         appendLine("  udp: true")
         appendLine("  state-dir: ./easytier-bridge")
     }
@@ -346,8 +351,8 @@ object ConfigManager {
 
         // Build a mihomo native easytier outbound. This runs EasyTier in-process (WASM)
         // and supports both TCP and UDP, bypassing the legacy local SOCKS5 bridge.
-        val profile = EasyTierRepository.runningProfile.value
-            ?: EasyTierRepository.profiles.value.find { it.id == EasyTierRepository.selectedProfileId.value }
+        val profile = EasyTierRepository.profiles.value.find { it.id == EasyTierRepository.selectedProfileId.value }
+            ?: EasyTierRepository.profiles.value.firstOrNull()
         val peers = buildList {
             if (profile != null) {
                 when (profile.networkingMethod) {
@@ -366,7 +371,7 @@ object ConfigManager {
             return rawYaml
         }
 
-        val proxyBlock = EasyTierProxyYaml.buildProxyBlock(proxyName, profile, peers)
+        val proxyBlock = EasyTierProxyYaml.buildProxyBlock(proxyName, profile, peers, bridgeInfo.cidrStrings)
         yaml = EasyTierProxyYaml.upsertNamedProxy(yaml, proxyName, proxyBlock)
 
         val easyTierRules = bridgeInfo.cidrStrings.map { cidr ->

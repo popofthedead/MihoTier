@@ -17,7 +17,7 @@ class EasyTierProxyYamlTest {
 
     @Test
     fun buildProxyBlock_containsNativeEasytierWithUdp() {
-        val block = EasyTierProxyYaml.buildProxyBlock("EasyTier-内网桥接", profile, peers)
+        val block = EasyTierProxyYaml.buildProxyBlock("EasyTier-内网桥接", profile, peers, listOf("192.168.1.0/24"))
         assertTrue(block.contains("type: easytier"))
         assertTrue(block.contains("udp: true"))
         assertTrue(block.contains("network-name: \"my-net\""))
@@ -25,13 +25,15 @@ class EasyTierProxyYamlTest {
         assertTrue(block.contains("ipv4: \"10.144.0.9/24\""))
         assertTrue(block.contains("no-listener: true"))
         assertTrue(block.contains("- \"tcp://public.easytier.top:11010\""))
+        assertTrue(block.contains("proxy-networks:"))
+        assertTrue(block.contains("- \"192.168.1.0/24\""))
         assertFalse(block.contains("socks5"))
     }
 
     @Test
     fun upsertNamedProxy_addsProxiesBlockBeforeRules() {
         val raw = "port: 7890\nmode: rule\nrules:\n  - MATCH,DIRECT\n"
-        val block = EasyTierProxyYaml.buildProxyBlock("EasyTier-内网桥接", profile, peers)
+        val block = EasyTierProxyYaml.buildProxyBlock("EasyTier-内网桥接", profile, peers, listOf("192.168.1.0/24"))
         val out = EasyTierProxyYaml.upsertNamedProxy(raw, "EasyTier-内网桥接", block)
         assertTrue(out.contains("proxies:"))
         assertTrue(out.indexOf("proxies:") < out.indexOf("rules:"))
@@ -50,7 +52,7 @@ class EasyTierProxyYamlTest {
 rules:
   - MATCH,DIRECT
 """.trimIndent()
-        val block = EasyTierProxyYaml.buildProxyBlock("EasyTier-内网桥接", profile, peers)
+        val block = EasyTierProxyYaml.buildProxyBlock("EasyTier-内网桥接", profile, peers, listOf("192.168.1.0/24"))
         val out = EasyTierProxyYaml.upsertNamedProxy(raw, "EasyTier-内网桥接", block)
         assertFalse(out.contains("type: socks5"))
         assertTrue(out.contains("type: easytier"))
