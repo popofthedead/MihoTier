@@ -58,6 +58,9 @@ jobs:
           cargo install cargo-ndk --locked
 
       - name: Build mihomo AAR
+        env:
+          GOSUMDB: off
+          GOFLAGS: -mod=mod
         run: bash scripts/mihomo/build.sh
 
       - name: Build EasyTier + assemble APK
