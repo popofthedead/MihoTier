@@ -52,6 +52,9 @@ jobs:
 
       - name: Install Rust + cargo-ndk
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+          protoc --version
           curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal
           . "$HOME/.cargo/env"
           rustup target add aarch64-linux-android
