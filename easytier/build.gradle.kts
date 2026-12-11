@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "top.xing2387.mihotier.easytier"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 24
