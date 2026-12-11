@@ -1,0 +1,19 @@
+name: Diagnose Android SDK
+on: workflow_dispatch
+jobs:
+  diag:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: List SDK platforms
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "=== cmdline-tools versions ==="
+          ls -la "$ANDROID_HOME/cmdline-tools" 2>/dev/null || true
+          echo "=== installed ==="
+          SDKMGR=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -1)
+          echo "using $SDKMGR"
+          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+          "$SDKMGR" --list_installed 2>/dev/null | grep -Ei 'platforms;|ndk;|build-tools;' | head -40
+          echo "=== available platforms 34-37 ==="
+          "$SDKMGR" --list 2>/dev/null | grep -Ei 'platforms;android-3[4-9]' | head -40
