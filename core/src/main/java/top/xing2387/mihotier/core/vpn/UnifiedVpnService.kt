@@ -276,7 +276,7 @@ class UnifiedVpnService : VpnService(), SocketProtectCallback {
                     }
                 }
                 if (easyTierBridge.cidrs.isNotEmpty()) {
-                    Log.i(TAG, "EasyTier VPN routes active: ${easyTierBridge.cidrStrings} -> SOCKS5 127.0.0.1:${easyTierBridge.socks5Port}")
+                    Log.i(TAG, "EasyTier VPN routes active: ${easyTierBridge.cidrStrings} -> mihomo native easytier outbound")
                 }
 
                 // Allow apps to bypass VPN

@@ -1,6 +1,7 @@
 package top.xing2387.mihotier.core.config
 
 import android.content.Context
+import android.util.Log
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,6 +34,65 @@ data class OriginalConfigSnapshot(
     val geodataMode: String? = null,
     val snifferEnabled: String? = null
 )
+
+object EasyTierProxyYaml {
+    fun escapeYamlValue(value: String): String =
+        value.replace("\\", "\\\\").replace("\"", "\\\"")
+
+    fun buildProxyBlock(
+        proxyName: String,
+        profile: EasyTierNetworkProfile?,
+        peers: List<String>
+    ): String = buildString {
+        appendLine("- name: \"$proxyName\"")
+        appendLine("  type: easytier")
+        appendLine("  network-name: \"${escapeYamlValue(profile?.networkName ?: "easytier")}\"")
+        appendLine("  network-secret: \"${escapeYamlValue(profile?.networkSecret ?: "")}\"")
+        val hostname = profile?.hostname?.trim().orEmpty()
+        if (hostname.isNotBlank()) appendLine("  hostname: \"${escapeYamlValue(hostname)}\"")
+        if (profile?.dhcp == false && profile.virtualIpv4.isNotBlank()) {
+            appendLine("  ipv4: \"${escapeYamlValue(profile.virtualIpv4.trim())}/${profile.networkLength}\"")
+        } else {
+            appendLine("  dhcp: true")
+        }
+        appendLine("  no-listener: true")
+        appendLine("  peers:")
+        peers.forEach { appendLine("    - \"${escapeYamlValue(it)}\"") }
+        appendLine("  udp: true")
+        appendLine("  state-dir: ./easytier-bridge")
+    }
+
+    fun upsertNamedProxy(rawYaml: String, proxyName: String, proxyBlock: String): String {
+        val lines = rawYaml.lines().toMutableList()
+        val proxiesIdx = lines.indexOfFirst { it.matches(Regex("""^proxies\s*:.*""", RegexOption.IGNORE_CASE)) }
+        if (proxiesIdx == -1) {
+            val block = listOf("proxies:") + proxyBlock.lines()
+            val rulesIdx = lines.indexOfFirst { it.matches(Regex("""^rules\s*:.*""", RegexOption.IGNORE_CASE)) }
+            if (rulesIdx != -1) lines.addAll(rulesIdx, block) else lines.addAll(block)
+            return lines.joinToString("\n")
+        }
+
+        var insertAt = proxiesIdx + 1
+        var endAt = proxiesIdx + 1
+        while (endAt < lines.size) {
+            val line = lines[endAt]
+            if (line.isBlank() || line.trimStart().startsWith("#")) { endAt++; continue }
+            if (!line.startsWith(" ") && !line.startsWith("\t")) break
+            endAt++
+        }
+        var i = insertAt
+        while (i < endAt) {
+            if (lines[i].trimStart().startsWith("-") && lines[i].contains(proxyName)) {
+                var j = i + 1
+                while (j < endAt && !(lines[j].trimStart().startsWith("-") && !lines[j].startsWith("    "))) j++
+                lines.subList(i, j).clear()
+                endAt -= (j - i)
+            } else i++
+        }
+        lines.addAll(insertAt, proxyBlock.lines())
+        return lines.joinToString("\n")
+    }
+}
 
 object ConfigManager {
     private const val CONFIG_DIR_NAME = "config"
@@ -283,16 +343,31 @@ object ConfigManager {
 
         var yaml = rawYaml
         val proxyName = "EasyTier-内网桥接"
-        val proxyItem = """{ name: "$proxyName", type: socks5, server: 127.0.0.1, port: ${bridgeInfo.socks5Port}, udp: true }"""
 
-        if (!yaml.contains(proxyName)) {
-            yaml = prependYamlSequenceItems(
-                rawYaml = yaml,
-                blockName = "proxies",
-                newItems = listOf(proxyItem),
-                insertBeforeRulesIfMissing = true
-            )
+        // Build a mihomo native easytier outbound. This runs EasyTier in-process (WASM)
+        // and supports both TCP and UDP, bypassing the legacy local SOCKS5 bridge.
+        val profile = EasyTierRepository.runningProfile.value
+            ?: EasyTierRepository.profiles.value.find { it.id == EasyTierRepository.selectedProfileId.value }
+        val peers = buildList {
+            if (profile != null) {
+                when (profile.networkingMethod) {
+                    NetworkingMethod.PUBLIC_SERVER -> {
+                        if (profile.publicServerUrl.isNotBlank()) add(profile.publicServerUrl.trim())
+                    }
+                    NetworkingMethod.MANUAL -> profile.peerUrls.map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it) }
+                    NetworkingMethod.STANDALONE -> Unit
+                }
+            }
         }
+        // If the JNI control-plane has no peers (STANDALONE), keep the bridge disabled
+        // rather than emitting an invalid easytier outbound.
+        if (peers.isEmpty()) {
+            Log.w("ConfigManager", "EasyTier native outbound: no peers available, skip bridge injection")
+            return rawYaml
+        }
+
+        val proxyBlock = EasyTierProxyYaml.buildProxyBlock(proxyName, profile, peers)
+        yaml = EasyTierProxyYaml.upsertNamedProxy(yaml, proxyName, proxyBlock)
 
         val easyTierRules = bridgeInfo.cidrStrings.map { cidr ->
             "IP-CIDR,$cidr,$proxyName,no-resolve"

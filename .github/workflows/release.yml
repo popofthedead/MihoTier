@@ -1,0 +1,99 @@
+name: Build arm64 APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+
+      - name: Install gomobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$HOME/go/bin" >> $GITHUB_PATH
+          gomobile init
+
+      - name: Set up Android SDK/NDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 11076708
+
+      - name: Install SDK platforms/build-tools/NDK
+        run: |
+          sdkmanager "platforms;android-37" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+          echo "ndk.dir=$ANDROID_HOME/ndk/27.2.12479018" >> local.properties
+          echo "sdk.dir=$ANDROID_HOME" >> local.properties
+
+      - name: Install Rust + cargo-ndk
+        run: |
+          curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal
+          . "$HOME/.cargo/env"
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked
+
+      - name: Build mihomo AAR
+        run: bash scripts/mihomo/build.sh
+
+      - name: Build EasyTier + assemble APK
+        run: |
+          . "$HOME/.cargo/env"
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Locate APK
+        id: apk
+        run: |
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "path=$APK" >> $GITHUB_OUTPUT
+          echo "Found: $APK"
+
+      - name: Rename with version
+        run: |
+          TAG="${GITHUB_REF_NAME:-manual}"
+          APK="${{ steps.apk.outputs.path }}"
+          cp "$APK" "MihoTier-${TAG}-arm64-release.apk"
+          sha256sum "MihoTier-${TAG}-arm64-release.apk" > "MihoTier-${TAG}-arm64-release.apk.sha256"
+
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            MihoTier-*-arm64-release.apk
+            MihoTier-*-arm64-release.apk.sha256
+          body: |
+            MihoTier fork - native mihomo easytier outbound (TCP+UDP)
+
+            - mihomo: v1.19.34 (native `type: easytier`, udp: true)
+            - EasyTier JNI core: 0897615f (control plane only)
+            - arm64-v8a only, minSdk 24 / targetSdk 36
+            - Unsigned APK (Android allows sideload install)
+
+            See VERSIONS.md. Verify with sha256 file.
+          generate_release_notes: true
