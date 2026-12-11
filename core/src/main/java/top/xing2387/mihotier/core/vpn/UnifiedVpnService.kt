@@ -90,8 +90,6 @@ class UnifiedVpnService : VpnService() {
     private var isForegroundActive: Boolean = false
 
     @Volatile
-    @Volatile
-    @Volatile
     private var isRestartingVpn: Boolean = false
 
     private val binder = LocalBinder()
