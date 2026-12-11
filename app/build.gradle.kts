@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "top.xing2387.mihotier"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "top.xing2387.mihotier"

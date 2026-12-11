@@ -41,10 +41,16 @@ jobs:
       - name: Install SDK platforms/build-tools/NDK
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDKMGR=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)
-          echo "sdkmanager: $SDKMGR"
+          # Install newest cmdline-tools (runner copy is too old to see API 37)
+          cd /tmp
+          curl -sSLo cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          mkdir -p "$ANDROID_HOME/cmdline-tools/newest"
+          unzip -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools/newest"
+          mv "$ANDROID_HOME/cmdline-tools/newest/cmdline-tools"/* "$ANDROID_HOME/cmdline-tools/newest/"
+          rmdir "$ANDROID_HOME/cmdline-tools/newest/cmdline-tools" 2>/dev/null || true
+          SDKMGR="$ANDROID_HOME/cmdline-tools/newest/bin/sdkmanager"
           yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
-          "$SDKMGR" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          "$SDKMGR" "platforms;android-37" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
           echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
           echo "ndk.dir=$ANDROID_HOME/ndk/27.2.12479018" >> local.properties
