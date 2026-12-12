@@ -1,0 +1,173 @@
+diff --git a/adapter/outbound/easytier.go b/adapter/outbound/easytier.go
+index 23962e6f..62edb55e 100644
+--- a/adapter/outbound/easytier.go
++++ b/adapter/outbound/easytier.go
+@@ -4,6 +4,7 @@ package outbound
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
+ 	"net"
+@@ -623,3 +624,160 @@ func writeInstanceID(stateDir, id string) error {
+ 	path := filepath.Join(stateDir, easyTierInstanceIDFile)
+ 	return os.WriteFile(path, []byte(id+"\n"), 0o600)
+ }
++
++// StatusJSON returns a JSON snapshot of this EasyTier instance, using the same
++// shape as the legacy JNI nativeGetNodeStatus() so the Android UI can render
++// the original status page without a JNI core. Fields are sourced from the
++// embedded easytier-go core via ListPeer/ListRoute/ShowNodeInfo.
++func (e *EasyTier) StatusJSON() string {
++	result := map[string]interface{}{
++		"running":        false,
++		"ipv4":           "",
++		"network_name":   e.option.NetworkName,
++		"hostname":       e.option.Hostname,
++		"nat_type":       "Unknown",
++		"uptime_sec":     int64(0),
++		"total_rx_bytes": int64(0),
++		"total_tx_bytes": int64(0),
++		"peers":          []interface{}{},
++		"routes":         []interface{}{},
++		"error_msg":      "",
++	}
++	instance, err := e.currentInstance()
++	if err != nil || instance == nil {
++		result["error_msg"] = "EasyTier 实例尚未就绪（等待首个内网请求触发连接）"
++		b, _ := json.Marshal(result)
++		return string(b)
++	}
++	if instance.State() != corehost.StateRunning {
++		result["error_msg"] = "EasyTier 实例未运行"
++		b, _ := json.Marshal(result)
++		return string(b)
++	}
++	result["running"] = true
++	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
++	defer cancel()
++
++	// Node info: local virtual IPv4, hostname, NAT type, advertised subnets.
++	if info, err := instance.ShowNodeInfo(ctx); err == nil && info != nil {
++		result["ipv4"] = info.GetIpv4Addr()
++		if h := info.GetHostname(); h != "" {
++			result["hostname"] = h
++		}
++		if stun := info.GetStunInfo(); stun != nil {
++			result["nat_type"] = stun.GetUdpNatType().String()
++		}
++	}
++
++	// Routes: each route carries hostname, virtual IPv4, proxy CIDRs and cost.
++	type routeMeta struct {
++		hostname, ipv4 string
++		nextHop        uint32
++	}
++	routeByPeer := map[uint32]routeMeta{}
++	if routes, err := instance.ListRoute(ctx); err == nil {
++		routeList := make([]interface{}, 0, len(routes))
++		for _, r := range routes {
++			if r == nil {
++				continue
++			}
++			ip := ""
++			if inet := r.GetIpv4Addr(); inet != nil && inet.GetAddress() != nil {
++				ip = easytier.IPv4FromUint32(inet.GetAddress().GetAddr()).String()
++			}
++			entry := map[string]interface{}{
++				"peer_id":     r.GetPeerId(),
++				"hostname":    r.GetHostname(),
++				"ipv4":        ip,
++				"next_hop":    r.GetNextHopPeerId(),
++				"cost":        r.GetCost(),
++				"proxy_cidrs": r.GetProxyCidrs(),
++			}
++			routeList = append(routeList, entry)
++			routeByPeer[r.GetPeerId()] = routeMeta{
++				hostname: r.GetHostname(),
++				ipv4:     ip,
++				nextHop:  r.GetNextHopPeerId(),
++			}
++		}
++		result["routes"] = routeList
++	}
++
++	// Peers: conns carry tunnel type, latency and rx/tx byte counters.
++	if peers, err := instance.ListPeer(ctx); err == nil {
++		peerList := make([]interface{}, 0, len(peers))
++		var totalRx, totalTx int64
++		for _, p := range peers {
++			if p == nil {
++				continue
++			}
++			pid := p.GetPeerId()
++			conns := p.GetConns()
++			if len(conns) == 0 {
++				// Fall back to route info for hostname/IP when no live conn.
++				if rt, ok := routeByPeer[pid]; ok {
++					peerList = append(peerList, map[string]interface{}{
++						"peer_id":          pid,
++						"hostname":         rt.hostname,
++						"ipv4":             rt.ipv4,
++						"tunnel_proto":     "-",
++						"latency_ms":       0,
++						"loss_rate":        "0.0%",
++						"rx_bytes":         "0 B",
++						"tx_bytes":         "0 B",
++						"is_relay":         true,
++						"is_public_server": false,
++					})
++				}
++				continue
++			}
++			for _, c := range conns {
++				if c == nil || c.GetIsClosed() {
++					continue
++				}
++				proto := ""
++				if t := c.GetTunnel(); t != nil {
++					proto = t.GetTunnelType()
++				}
++				latencyMs := int32(0)
++				var rx, tx int64
++				if st := c.GetStats(); st != nil {
++					latencyMs = int32(st.GetLatencyUs() / 1000)
++					rx = int64(st.GetRxBytes())
++					tx = int64(st.GetTxBytes())
++				}
++				totalRx += rx
++				totalTx += tx
++				hostname := ""
++				ip := ""
++				isRelay := true
++				if rt, ok := routeByPeer[pid]; ok {
++					hostname = rt.hostname
++					ip = rt.ipv4
++					isRelay = rt.nextHop != 0 && rt.nextHop != pid
++				}
++				peerList = append(peerList, map[string]interface{}{
++					"peer_id":          pid,
++					"hostname":         hostname,
++					"ipv4":             ip,
++					"tunnel_proto":     strings.ToUpper(proto),
++					"latency_ms":       latencyMs,
++					"loss_rate":        fmt.Sprintf("%.1f%%", c.GetLossRate()*100),
++					"rx_bytes":         fmt.Sprintf("%d B", rx),
++					"tx_bytes":         fmt.Sprintf("%d B", tx),
++					"is_relay":         isRelay,
++					"is_public_server": false,
++				})
++			}
++		}
++		result["peers"] = peerList
++		result["total_rx_bytes"] = totalRx
++		result["total_tx_bytes"] = totalTx
++	}
++
++	b, err := json.Marshal(result)
++	if err != nil {
++		return `{"running":false,"error_msg":"status marshal failed","peers":[],"routes":[]}`
++	}
++	return string(b)
++}

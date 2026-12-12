@@ -25,7 +25,7 @@ TARGET_DIR="$PROJECT_ROOT/vendor/mihomo-src/listener/sing_tun"
 cleanup_submodule() {
     if [ -d "$PROJECT_ROOT/vendor/mihomo-src/.git" ] || [ -f "$PROJECT_ROOT/vendor/mihomo-src/.git" ]; then
         echo "Restoring clean state in vendor/mihomo-src submodule..."
-        git -C "$PROJECT_ROOT/vendor/mihomo-src" checkout -- listener/sing_tun/server_android.go 2>/dev/null || true
+        git -C "$PROJECT_ROOT/vendor/mihomo-src" checkout -- listener/sing_tun/server_android.go adapter/outbound/easytier.go 2>/dev/null || true
         rm -f "$TARGET_DIR/custom_pm.go"
     fi
 }
@@ -38,6 +38,12 @@ if [ -d "$PATCH_DIR" ] && [ -d "$TARGET_DIR" ]; then
     echo "Applying Android PackageManager bridge patches to vendor/mihomo-src..."
     cp "$PATCH_DIR/custom_pm.go" "$TARGET_DIR/custom_pm.go"
     cp "$PATCH_DIR/server_android.go" "$TARGET_DIR/server_android.go"
+fi
+
+# Apply the EasyTier status API patch (adds StatusJSON to the easytier outbound)
+if [ -f "$PATCH_DIR/easytier_status.patch" ]; then
+    echo "Applying EasyTier status API patch to vendor/mihomo-src..."
+    git -C "$PROJECT_ROOT/vendor/mihomo-src" apply "$PATCH_DIR/easytier_status.patch"
 fi
 
 echo "Starting Mihomo compilation..."
