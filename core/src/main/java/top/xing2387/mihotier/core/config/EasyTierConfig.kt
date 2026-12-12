@@ -1,5 +1,7 @@
 package top.xing2387.mihotier.core.config
 
+import mobile.Mobile
+
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -532,24 +534,113 @@ object EasyTierRepository {
             ?: _profiles.value.find { it.id == _selectedProfileId.value }
             ?: _profiles.value.firstOrNull()
         val wasRunning = _runtimeState.value.isRunning
+
+        // Pull the live snapshot from the mihomo-managed EasyTier outbound (Go layer),
+        // which internally calls easytier-go ListPeer/ListRoute/ShowNodeInfo.
+        var running = false
+        var allocatedIpv4 = ""
+        var networkName = profile?.networkName ?: "easytier"
+        var hostname = ""
+        var natType = "Unknown"
+        var errorMsg = ""
+        var totalRx = 0L
+        var totalTx = 0L
+        var peerNodes = emptyList<EasyTierPeerNodeInfo>()
+        var routeItems = emptyList<EasyTierRouteItem>()
+        if (vpnRunning) {
+            try {
+                val raw = Mobile.queryEasyTierStatus()
+                if (!raw.isNullOrBlank() && raw != "{}") {
+                    val json = JSONObject(raw)
+                    running = json.optBoolean("running", false)
+                    errorMsg = json.optString("error_msg", "")
+                    val rawIp = json.optString("ipv4", "")
+                    allocatedIpv4 = if (rawIp.isNotBlank()) rawIp
+                        else if (profile?.dhcp == false && profile.virtualIpv4.isNotBlank())
+                            "${profile.virtualIpv4}/${profile.networkLength}"
+                        else "由 mihomo 动态分配"
+                    if (json.optString("hostname", "").isNotBlank()) hostname = json.optString("hostname")
+                    natType = json.optString("nat_type", "Unknown")
+                    totalRx = json.optLong("total_rx_bytes", 0L).coerceAtLeast(0L)
+                    totalTx = json.optLong("total_tx_bytes", 0L).coerceAtLeast(0L)
+
+                    val peersArray = json.optJSONArray("peers") ?: JSONArray()
+                    val peers = mutableListOf<EasyTierPeerNodeInfo>()
+                    for (i in 0 until peersArray.length()) {
+                        val po = peersArray.optJSONObject(i) ?: continue
+                        peers.add(EasyTierPeerNodeInfo(
+                            peerId = po.optString("peer_id", ""),
+                            hostname = po.optString("hostname", "unknown"),
+                            virtualIpv4 = po.optString("ipv4", ""),
+                            tunnelProto = po.optString("tunnel_proto", "UDP"),
+                            natType = po.optString("nat_type", "Unknown"),
+                            latencyMs = po.optInt("latency_ms", 0),
+                            lossRate = po.optString("loss_rate", "0.0%"),
+                            rxBytes = po.optString("rx_bytes", "0 B"),
+                            txBytes = po.optString("tx_bytes", "0 B"),
+                            isRelay = po.optBoolean("is_relay", false),
+                            isPublicServer = po.optBoolean("is_public_server", false)
+                        ))
+                    }
+                    peerNodes = peers
+
+                    val routesArray = json.optJSONArray("routes") ?: JSONArray()
+                    val routes = mutableListOf<EasyTierRouteItem>()
+                    for (i in 0 until routesArray.length()) {
+                        val ro = routesArray.optJSONObject(i) ?: continue
+                        val cidrs = mutableListOf<String>()
+                        ro.optJSONArray("proxy_cidrs")?.let { ca ->
+                            for (j in 0 until ca.length()) cidrs.add(ca.optString(j))
+                        }
+                        routes.add(EasyTierRouteItem(
+                            peerId = ro.optString("peer_id", ""),
+                            hostname = ro.optString("hostname", ""),
+                            ipv4 = ro.optString("ipv4", ""),
+                            nextHop = ro.optString("next_hop", ""),
+                            cost = ro.optInt("cost", 1),
+                            proxyCidrs = cidrs
+                        ))
+                    }
+                    routeItems = routes
+                } else {
+                    errorMsg = "EasyTier 出站待命（首个内网请求触发连接）"
+                }
+            } catch (e: Throwable) {
+                errorMsg = "读取 EasyTier 状态失败: ${e.message ?: "未知错误"}"
+            }
+        }
+
+        // Derive speeds from cumulative byte counters.
+        val nowMs = System.currentTimeMillis()
+        val elapsedMs = nowMs - lastTrafficSampleTimeMs
+        val (rxSpeed, txSpeed) = if (lastTrafficSampleTimeMs <= 0L || elapsedMs >= 400L) {
+            val spd = if (lastTrafficSampleTimeMs > 0L && elapsedMs > 0L) {
+                ((totalRx - lastRxTotalBytes).coerceAtLeast(0L) * 1000 / elapsedMs) to
+                    ((totalTx - lastTxTotalBytes).coerceAtLeast(0L) * 1000 / elapsedMs)
+            } else 0L to 0L
+            lastTrafficSampleTimeMs = nowMs
+            lastRxTotalBytes = totalRx
+            lastTxTotalBytes = totalTx
+            spd
+        } else _runtimeState.value.rxSpeed to _runtimeState.value.txSpeed
+
         _runtimeState.value = _runtimeState.value.copy(
             isRunning = vpnRunning,
             runningProfileId = if (vpnRunning) (profile?.id ?: _runtimeState.value.runningProfileId) else null,
             runningProfileName = if (vpnRunning) (profile?.instanceName ?: "easytier") else "",
-            networkName = if (vpnRunning) (profile?.networkName ?: "easytier") else "",
-            hostname = if (vpnRunning) (profile?.hostname?.ifBlank { "MihoTier-Android" } ?: "MihoTier-Android") else "",
-            // No JNI: virtual IP is assigned inside mihomo; show the configured hint instead.
-            allocatedIpv4 = if (vpnRunning && profile?.dhcp == false && profile.virtualIpv4.isNotBlank())
-                "${profile.virtualIpv4}/${profile.networkLength}"
-            else if (vpnRunning) "由 mihomo 动态分配"
-            else "未分配",
+            networkName = networkName,
+            hostname = hostname.ifBlank { profile?.hostname ?: "MihoTier-Android" },
+            allocatedIpv4 = allocatedIpv4,
             socks5Portal = "mihomo 托管（无 SOCKS5）",
-            natType = "由 mihomo 管理",
+            natType = natType,
             uptimeSec = if (vpnRunning) _runtimeState.value.uptimeSec else 0L,
-            // Peers/routes are not exposed by mihomo's API; keep empty instead of stale JNI data.
-            peers = emptyList(),
-            routes = emptyList(),
-            lastError = ""
+            rxSpeed = rxSpeed,
+            txSpeed = txSpeed,
+            rxTotalBytes = totalRx,
+            txTotalBytes = totalTx,
+            peers = peerNodes,
+            routes = routeItems,
+            lastError = if (vpnRunning && !running && errorMsg.isNotBlank()) errorMsg else ""
         )
         if (vpnRunning && !wasRunning) {
             val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
@@ -576,10 +667,6 @@ object EasyTierRepository {
     }
 
 
-    /**
-     * Compute active EasyTier SOCKS5 port and normalized virtual LAN / subnet proxy CIDRs
-     * so Mihomo and UnifiedVpnService can automatically route EasyTier traffic.
-     */
     /**
      * Static bridge routing for mihomo's native easytier outbound.
      * CIDRs come from user configuration (proxyCidrs + static IPv4), no JNI runtime state.

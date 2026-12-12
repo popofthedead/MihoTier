@@ -5,15 +5,17 @@ import (
 	"log"
 	"os"
 
-	"gopkg.in/yaml.v3"
 	"github.com/sirupsen/logrus"
+	"gopkg.in/yaml.v3"
 
-	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub"
 	"github.com/metacubex/mihomo/hub/executor"
-	"github.com/metacubex/mihomo/tunnel/statistic"
 	singtun "github.com/metacubex/mihomo/listener/sing_tun"
+	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 // SetPackageList receives a JSON array of {packageName, uid} objects from
@@ -42,7 +44,6 @@ func StartWithFd(homeDir string, configStr string, fd int) error {
 	logrus.SetOutput(os.Stdout)
 	log.Println("Mihomo StartWithFd called in Go!", homeDir)
 
-	
 	// Robustly inject DNS config by parsing YAML to override user's DNS settings (e.g. dns: enable: false)
 	var raw map[string]interface{}
 	if err := yaml.Unmarshal([]byte(configStr), &raw); err == nil {
@@ -50,8 +51,8 @@ func StartWithFd(homeDir string, configStr string, fd int) error {
 			raw = make(map[string]interface{})
 		}
 		raw["dns"] = map[string]interface{}{
-			"enable": true,
-			"listen": "0.0.0.0:1053",
+			"enable":        true,
+			"listen":        "0.0.0.0:1053",
 			"enhanced-mode": "fake-ip",
 			"fake-ip-range": "198.18.0.1/16",
 			"nameserver": []interface{}{
@@ -72,7 +73,7 @@ func StartWithFd(homeDir string, configStr string, fd int) error {
 		cfg.General.Tun.AutoRoute = false
 		cfg.General.Tun.AutoDetectInterface = false
 		cfg.General.Tun.DNSHijack = []string{"any:53"}
-// 		cfg.General.LogLevel = mlog.DEBUG
+		// 		cfg.General.LogLevel = mlog.DEBUG
 
 		// Inject fast mirrors for Geo databases to avoid startup timeout
 		cfg.General.GeoXUrl.GeoIp = "https://mirror.ghproxy.com/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb"
@@ -120,4 +121,20 @@ func QueryTrafficNowDown() int64 {
 		return down
 	}
 	return 0
+}
+
+// QueryEasyTierStatus returns a JSON snapshot of the mihomo-managed EasyTier
+// outbound. It returns "{}" when the outbound is not configured or not ready.
+// Exposed to Android so the status page can render without a separate JNI core.
+func QueryEasyTierStatus() string {
+	proxies := tunnel.Proxies()
+	for _, proxy := range proxies {
+		if proxy == nil || proxy.Type() != C.EasyTier {
+			continue
+		}
+		if et, ok := proxy.Adapter().(*outbound.EasyTier); ok {
+			return et.StatusJSON()
+		}
+	}
+	return "{}"
 }
