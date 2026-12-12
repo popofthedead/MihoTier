@@ -11,3 +11,9 @@
 - UI 启动/停止改为控制共享 VPN；桥接 CIDR 从静态配置(proxyCidrs + 静态IPv4)生成，注入 outbound 的 proxy-networks
 - 单测 4/4 通过；云端 assemble 成功；arm64 APK 49.1MB
 - 回滚点：tag pre-single-core (= v1.1.1-native-et 双内核版)
+
+## v1.3.0-status-api (current) - 恢复状态页完整数据
+- 在 mihomo easytier outbound 加 StatusJSON()：用 easytier-go 的 ListPeer/ListRoute/ShowNodeInfo 拼出与原 JNI nativeGetNodeStatus() 兼容的 JSON（本机虚拟IP/节点名/NAT类型/peer列表含延迟丢包流量/路由子网）
+- lib.go 加 QueryEasyTierStatus()，App Repository 轮询解析填状态页，原作者状态页字段全部恢复
+- easytier.go 改动以 patch 形式（scripts/mihomo/patches/easytier_status.patch）在 build.sh 构建 AAR 前应用，避免子模块改动丢失
+- 单测通过，云端构建全绿；arm64 APK 49.1MB。回滚点：tag v1.2.0-single-core
