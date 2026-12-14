@@ -73,11 +73,27 @@ jobs:
           echo "path=$APK" >> $GITHUB_OUTPUT
           echo "Found: $APK"
 
+      - name: Sign APK (self-signed, no user key needed)
+        run: |
+          set -e
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -type d -name '36.*' | sort | tail -1)
+          echo "build-tools: $BUILD_TOOLS"
+          UNSIGNED="${{ steps.apk.outputs.path }}"
+          # Use the fixed self-signed keystore committed in signing/ so all
+          # releases share one identity and can be upgraded without uninstall.
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED" app-release-aligned.apk >/dev/null
+          "$BUILD_TOOLS/apksigner" sign --ks signing/miho.jks --ks-key-alias miho \
+            --ks-pass pass:mihotier2026 --key-pass pass:mihotier2026 app-release-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --print-certs app-release-aligned.apk
+          echo "path=app-release-aligned.apk" >> $GITHUB_OUTPUT
+        id: signed
+
       - name: Rename with version
         run: |
           TAG="${GITHUB_REF_NAME:-manual}"
           TAG="${TAG//\//-}"
-          APK="${{ steps.apk.outputs.path }}"
+          APK="${{ steps.signed.outputs.path }}"
           cp "$APK" "MihoTier-${TAG}-arm64-release.apk"
           sha256sum "MihoTier-${TAG}-arm64-release.apk" > "MihoTier-${TAG}-arm64-release.apk.sha256"
 
@@ -95,7 +111,7 @@ jobs:
             - EasyTier runs inside mihomo (WASM); no separate JNI core
             - UI controls the shared VPN; EasyTier follows automatically
             - arm64-v8a only, minSdk 24 / targetSdk 36
-            - Unsigned APK (Android allows sideload install)
+            - Self-signed APK (fixed keystore in signing/miho.jks; cert SHA256 44:D5:FB:BC:5E:55:C4:A4:E5:FC:D1:7B:6B:41:72:F2:41:C5:8B:29:87:D7:E0:F3:B4:B5:44:E9:61:D7:2D:8A)
 
             See VERSIONS.md. Verify with sha256 file.
           generate_release_notes: true
