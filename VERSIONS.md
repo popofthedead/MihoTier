@@ -17,3 +17,10 @@
 - lib.go 加 QueryEasyTierStatus()，App Repository 轮询解析填状态页，原作者状态页字段全部恢复
 - easytier.go 改动以 patch 形式（scripts/mihomo/patches/easytier_status.patch）在 build.sh 构建 AAR 前应用，避免子模块改动丢失
 - 单测通过，云端构建全绿；arm64 APK 49.1MB。回滚点：tag v1.2.0-single-core
+
+## v1.3.1-signed (current) - 修复"无开发者key不能安装"
+- 根因：此前所有 release 都是 assembleRelease 输出的 app-release-unsigned.apk，完全未签名 → Android 拒绝安装（之前"unsigned 可侧载"的说法是错的）
+- 修法：固定自签名 keystore `signing/miho.jks`（提交进仓库，password mihotier2026，alias miho），CI 加 zipalign + apksigner 签名步骤；所有版本同一签名，升级可覆盖安装不丢配置
+- 证书 SHA-256: 44:D5:FB:BC:5E:55:C4:A4:E5:FC:D1:7B:6B:41:72:F2:41:C5:8B:29:87:D7:E0:F3:B4:B5:44:E9:61:D7:2D:8A
+- APK sha256: a6334adde54f8c73d3591246c1dd2de5f7179a7bbec5af43b4632a5ab72c9eb1
+- 全绿构建 run 49236449474，apksigner verify 输出 Signer #1 验证通过
