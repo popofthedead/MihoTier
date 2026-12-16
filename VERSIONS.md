@@ -24,3 +24,10 @@
 - 证书 SHA-256: 44:D5:FB:BC:5E:55:C4:A4:E5:FC:D1:7B:6B:41:72:F2:41:C5:8B:29:87:D7:E0:F3:B4:B5:44:E9:61:D7:2D:8A
 - APK sha256: a6334adde54f8c73d3591246c1dd2de5f7179a7bbec5af43b4632a5ab72c9eb1
 - 全绿构建 run 49236449474，apksigner verify 输出 Signer #1 验证通过
+
+## v1.4.0-dhcp (current) - DHCP 支持 + 独立桥接开关（修复 easytier 不生效）
+- 根因：v1.3.x 的 ConfigManager 有 CIDR 门槛（`cidrs.isEmpty() return`），DHCP 模式无静态 CIDR → easytier 出站/规则完全没注入 mihomo → 不生效、runtime 无出口、状态空
+- 内核 DHCP 本就支持（toml.go:184 写 dhcp=true）；确认 mihomo easytier-go 原生支持 DHCP
+- 修复：①去掉 CIDR 门槛，开关打开即注入 easytier 出站（dhcp:true）②Go 层加 EnsureStartedAndStatus/ExtractedNetworks（patch），主动启动实例（不等流量），从 ShowNodeInfo/ListRoute 拿到 DHCP 虚拟网段 + 家里 LAN 段 ③app 存 discovered networks，reload 后生成 IP-CIDR 规则 + VPN 路由 ④独立桥接开关 bridgeEnabled（独立 VPN），VPN 启动后自动触发连接；状态页三态：启动VPN/连接/停止，bridgeConnected 由内核真实状态驱动
+- 覆盖需求 c（虚拟 IP 网段 + 家里 LAN 子网段都走 easytier）
+- 全绿 CI run 49753105656（含签名）；回滚点 v1.3.1-signed
