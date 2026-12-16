@@ -71,12 +71,25 @@ object EasyTierProxyYaml {
         val lines = rawYaml.lines().toMutableList()
         val proxiesIdx = lines.indexOfFirst { it.matches(Regex("""^proxies\s*:.*""", RegexOption.IGNORE_CASE)) }
         if (proxiesIdx == -1) {
-            val block = listOf("proxies:") + proxyBlock.lines()
+            val block = listOf("proxies:") + proxyBlock.lines().map { "  $it" }
             val rulesIdx = lines.indexOfFirst { it.matches(Regex("""^rules\s*:.*""", RegexOption.IGNORE_CASE)) }
             if (rulesIdx != -1) lines.addAll(rulesIdx, block) else lines.addAll(block)
             return lines.joinToString("\n")
         }
-
+        if (lines[proxiesIdx].contains("[") && lines[proxiesIdx].contains("]")) {
+            lines[proxiesIdx] = "proxies:"
+        }
+        var itemIndent = "  "
+        for (i in (proxiesIdx + 1) until lines.size) {
+            val line = lines[i]
+            if (line.isBlank() || line.trimStart().startsWith("#")) continue
+            if (line.trimStart().startsWith("-")) {
+                itemIndent = line.substring(0, line.indexOf('-'))
+                break
+            }
+            if (!line.startsWith(" ") && !line.startsWith("\t")) break
+        }
+        val indentLen = itemIndent.length
         var insertAt = proxiesIdx + 1
         var endAt = proxiesIdx + 1
         while (endAt < lines.size) {
@@ -89,12 +102,19 @@ object EasyTierProxyYaml {
         while (i < endAt) {
             if (lines[i].trimStart().startsWith("-") && lines[i].contains(proxyName)) {
                 var j = i + 1
-                while (j < endAt && !(lines[j].trimStart().startsWith("-") && !lines[j].startsWith("    "))) j++
+                while (j < endAt) {
+                    val l = lines[j]
+                    if (l.isBlank()) { j++; continue }
+                    val lIndent = l.length - l.trimStart().length
+                    if (l.trimStart().startsWith("-") && lIndent == indentLen) break
+                    if (!(l.startsWith(" ") || l.startsWith("\t"))) break
+                    j++
+                }
                 lines.subList(i, j).clear()
                 endAt -= (j - i)
             } else i++
         }
-        lines.addAll(insertAt, proxyBlock.lines())
+        lines.addAll(insertAt, proxyBlock.lines().map { itemIndent + it })
         return lines.joinToString("\n")
     }
 }

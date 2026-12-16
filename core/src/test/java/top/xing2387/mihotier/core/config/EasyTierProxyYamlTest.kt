@@ -61,6 +61,39 @@ rules:
     }
 
     @Test
+    fun upsertNamedProxy_matchesIndentedExistingProxies() {
+        // Real-world subscription: existing proxies are indented two spaces.
+        // The inserted item must be a sibling at the SAME indent, otherwise
+        // mihomo fails with "yaml: did not find expected key" (v1.4.0-1.4.3 bug).
+        val raw = """mixed-port: 7890
+proxies:
+  - name: "ss1"
+    type: ss
+    server: 1.2.3.4
+    port: 8388
+  - name: "vmess1"
+    type: vmess
+    server: 5.6.7.8
+    port: 443
+rules:
+  - MATCH,DIRECT
+""".trimIndent()
+        val block = EasyTierProxyYaml.buildProxyBlock("EasyTier-内网桥接", profile, peers)
+        val out = EasyTierProxyYaml.upsertNamedProxy(raw, "EasyTier-内网桥接", block)
+        val lines = out.lines()
+        val etLine = lines.first { it.contains("EasyTier-内网桥接") }
+        val ssLine = lines.first { it.contains("name: \"ss1\"") }
+        // All three proxies must share one indent level.
+        assertTrue("inserted item must match existing indent, got '${ssLine.takeWhile { it == ' ' }.length}' vs '${etLine.takeWhile { it == ' ' }.length}'") {
+            etLine.indexOf("- name:") == ssLine.indexOf("- name:")
+        }
+        // Its fields must be one level deeper than the dash.
+        val typeLine = lines.first { it.trimStart().startsWith("type: easytier") }
+        assertTrue(typeLine.indexOf("type:") > etLine.indexOf("- name:"))
+        assertTrue(out.contains("name: \"vmess1\""))
+    }
+
+    @Test
     fun escapeYamlValue_escapesQuotesAndBackslashes() {
         assertTrue(EasyTierProxyYaml.escapeYamlValue("a\"b\\c") == "a\\\"b\\\\c")
     }

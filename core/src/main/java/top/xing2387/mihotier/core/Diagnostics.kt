@@ -61,7 +61,7 @@ object Diagnostics {
             sb.appendLine("app: ${pi.versionName} (code $code)")
         } catch (e: Exception) { sb.appendLine("app: unknown (${e.message})") }
         sb.appendLine("device: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.joinToString(",")}")
-        sb.appendLine("versions: mihomo=v1.19.34, easytier(go)=v2.7.0, EasyTier-JNI=removed")
+        sb.appendLine("versions: mihomo=v1.19.35, easytier(go)=v2.7.0, EasyTier-JNI=removed")
         sb.appendLine()
         sb.appendLine("--- runtime state ---")
         sb.appendLine("vpnRunning=${UnifiedVpnService.isRunning()}")
