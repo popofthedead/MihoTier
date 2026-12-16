@@ -84,9 +84,10 @@ rules:
         val etLine = lines.first { it.contains("EasyTier-内网桥接") }
         val ssLine = lines.first { it.contains("name: \"ss1\"") }
         // All three proxies must share one indent level.
-        assertTrue("inserted item must match existing indent, got '${ssLine.takeWhile { it == ' ' }.length}' vs '${etLine.takeWhile { it == ' ' }.length}'") {
+        assertTrue(
+            "inserted item must match existing indent",
             etLine.indexOf("- name:") == ssLine.indexOf("- name:")
-        }
+        )
         // Its fields must be one level deeper than the dash.
         val typeLine = lines.first { it.trimStart().startsWith("type: easytier") }
         assertTrue(typeLine.indexOf("type:") > etLine.indexOf("- name:"))
