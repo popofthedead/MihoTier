@@ -1,6 +1,10 @@
 package top.xing2387.mihotier.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
@@ -24,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -56,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import top.xing2387.mihotier.core.Diagnostics
 import top.xing2387.mihotier.core.config.AppSettingsRepository
 import top.xing2387.mihotier.ui.theme.AppTheme
 
@@ -252,6 +258,52 @@ fun AppSettingsScreen(
                         tint = AppTheme.colors.textSecondary.copy(alpha = 0.5f),
                         modifier = Modifier.size(14.dp)
                     )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable {
+                        val report = runCatching { Diagnostics.buildReport(context) }
+                            .getOrDefault("诊断报告生成失败")
+                        try {
+                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cb.setPrimaryClip(ClipData.newPlainText("MihoTier 诊断报告", report))
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, report)
+                            }
+                            context.startActivity(Intent.createChooser(send, "发送诊断报告（已复制到剪贴板）"))
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "诊断报告已生成，但分享失败: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = AppTheme.colors.cardBackground),
+                border = BorderStroke(1.dp, AppTheme.colors.cardBorder),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(AppTheme.colors.statusPurpleBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = AppTheme.colors.statusPurpleText, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("导出诊断报告", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppTheme.colors.textPrimary)
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text("出问题时导出，发给开发者定位（含脱敏配置与崩溃堆栈）", fontSize = 12.5.sp, color = AppTheme.colors.textSecondary)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null, tint = AppTheme.colors.textSecondary.copy(alpha = 0.5f), modifier = Modifier.size(14.dp))
                 }
             }
         }

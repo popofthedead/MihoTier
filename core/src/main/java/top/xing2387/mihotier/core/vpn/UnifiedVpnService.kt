@@ -34,6 +34,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import top.xing2387.mihotier.core.Diagnostics
 import top.xing2387.mihotier.core.R
 import top.xing2387.mihotier.core.config.AppSettingsRepository
 import top.xing2387.mihotier.core.config.BandwidthFormatter
@@ -172,6 +173,7 @@ class UnifiedVpnService : VpnService() {
 
     private suspend fun startVpnInternal() {
         if (_isRunning.value && !isRestartingVpn) return
+        Diagnostics.log("VPN", "startVpnInternal BEGIN (restarting=$isRestartingVpn)")
         setRunningState(true)
 
         EasyTierRepository.init(this@UnifiedVpnService)
@@ -181,6 +183,9 @@ class UnifiedVpnService : VpnService() {
             val easyTierBridge = EasyTierRepository.getBridgeRoutingInfo(this@UnifiedVpnService)
 
             val configStr = ConfigManager.getConfig(this@UnifiedVpnService)
+            val hasEt = configStr.contains("type: easytier")
+            val ruleCount = configStr.lines().count { it.trim().startsWith("- IP-CIDR") }
+            Diagnostics.log("VPN", "config generated len=${configStr.length}, hasEasytierOutbound=$hasEt, rules=$ruleCount")
             val configuredMode = ConfigManager.getConfiguredClashMode(this@UnifiedVpnService)
                 currentModeName = when (configuredMode) {
                     "global" -> "全局"
@@ -306,6 +311,8 @@ class UnifiedVpnService : VpnService() {
                 }
 
                 vpnInterface = builder.establish()
+                val estResult = if (vpnInterface != null) "ok" else "NULL"
+                Diagnostics.log("VPN", "builder.establish result=$estResult")
                 // detachFd() transfers fd ownership to Go/sing-tun.
                 // After this, Java's ParcelFileDescriptor no longer owns the fd,
                 // so Go can freely close it without triggering fdsan.
@@ -325,8 +332,10 @@ class UnifiedVpnService : VpnService() {
                 withContext(Dispatchers.IO) {
                     try {
                         Mobile.startWithFd(filesDir.absolutePath, configStr, fd.toLong())
+                        Diagnostics.log("VPN", "Mihomo startWithFd OK fd=$fd")
                         Log.i(TAG, "Mihomo started successfully!")
                     } catch (e: Exception) {
+                        Diagnostics.log("VPN", "Mihomo startWithFd FAILED fd=$fd: ${e.javaClass.simpleName}: ${e.message}")
                         Log.e(TAG, "Mihomo startWithFd threw exception!", e)
                         throw e
                     }
@@ -345,6 +354,7 @@ class UnifiedVpnService : VpnService() {
                 ensureTrafficPollingStarted()
 
         } catch (e: Exception) {
+            Diagnostics.log("VPN", "startVpnInternal FAILED: ${e.javaClass.simpleName}: ${e.message}")
             Log.e(TAG, "Failed to start VPN", e)
             EasyTierRepository.setLastError("VPN 启动失败: ${e.javaClass.simpleName}: ${e.message}")
             stopVpn()
