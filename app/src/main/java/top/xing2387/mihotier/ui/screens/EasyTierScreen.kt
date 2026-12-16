@@ -106,6 +106,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -1215,7 +1216,7 @@ fun EasyTierScreen(
                                                 EasyTierRepository.setBridgeEnabled(context, v)
                                                 if (v && vpnRunning) {
                                                     coroutineScope.launch {
-                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                        withContext(Dispatchers.IO) {
                                                             EasyTierRepository.ensureBridgeStarted(context)
                                                         }
                                                     }
@@ -1806,9 +1807,9 @@ fun EasyTierScreen(
                     },
                     onConnectBridge = {
                         coroutineScope.launch {
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            withContext(Dispatchers.IO) {
                                 val r = EasyTierRepository.ensureBridgeStarted(context)
-                                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                withContext(Dispatchers.Main) {
                                     Toast.makeText(context,
                                         if (r.isSuccess) "EasyTier 已连接，发现网段: ${r.getOrNull()}" else "连接失败: ${r.exceptionOrNull()?.message}",
                                         Toast.LENGTH_LONG).show()
