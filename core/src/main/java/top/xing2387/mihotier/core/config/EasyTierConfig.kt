@@ -280,9 +280,8 @@ object EasyTierRepository {
         _bridgeEnabled.value = enabled
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_BRIDGE_ENABLED, enabled).apply()
-        if (_runtimeState.value.isRunning || UnifiedVpnService.isRunning()) {
-            UnifiedVpnService.reloadIfRunning(context)
-        }
+        // Do not restart the whole VPN on toggle — that closes the tunnel.
+        // The toggle takes effect on the next config build / when user connects.
         if (!enabled) {
             _runtimeState.value = _runtimeState.value.copy(
                 peers = emptyList(), routes = emptyList(), lastError = "",
@@ -324,13 +323,19 @@ object EasyTierRepository {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_DISCOVERED_NETWORKS, networks.joinToString(",")).apply()
             refreshManagedState(true)
-            // Reload mihomo config so the freshly discovered networks become rules/routes.
-            UnifiedVpnService.reloadIfRunning(context)
+            // NOTE: do not auto-reload the whole VPN here — restarting mihomo right
+            // after VPN startup caused the tunnel to close on some devices. The
+            // discovered networks are persisted and will be used on the next
+            // config build; users can trigger a reload explicitly if needed.
             Result.success(networks.joinToString(", "))
         } catch (e: Throwable) {
             _runtimeState.value = _runtimeState.value.copy(lastError = "启动 EasyTier 失败: ${e.message}")
             Result.failure(e)
         }
+    }
+
+    fun setLastError(message: String) {
+        _runtimeState.value = _runtimeState.value.copy(lastError = message)
     }
 
     fun clearLastError() {
@@ -707,7 +712,9 @@ object EasyTierRepository {
             txTotalBytes = totalTx,
             peers = peerNodes,
             routes = routeItems,
-            lastError = if (vpnRunning && !running && errorMsg.isNotBlank()) errorMsg else ""
+            lastError = if (!vpnRunning) _runtimeState.value.lastError
+                else if (!running && errorMsg.isNotBlank()) errorMsg
+                else ""
         )
         if (vpnRunning && !wasRunning) {
             val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
