@@ -138,3 +138,34 @@ func QueryEasyTierStatus() string {
 	}
 	return "{}"
 }
+
+// EnsureEasyTierStarted actively starts the mihomo-managed EasyTier outbound
+// and returns its status JSON. timeoutMs bounds how long to wait for the
+// overlay instance to become ready.
+func EnsureEasyTierStarted(timeoutMs int64) string {
+	proxies := tunnel.Proxies()
+	for _, proxy := range proxies {
+		if proxy == nil || proxy.Type() != C.EasyTier {
+			continue
+		}
+		if et, ok := proxy.Adapter().(*outbound.EasyTier); ok {
+			return et.EnsureStartedAndStatus(timeoutMs)
+		}
+	}
+	return `{"running":false,"error_msg":"未找到 EasyTier 出站（请确认桥接开关已打开）","peers":[],"routes":[]}`
+}
+
+// GetEasyTierNetworks returns the CIDRs (overlay virtual net + advertised home
+// LAN segments) that should be routed through the EasyTier outbound.
+func GetEasyTierNetworks() string {
+	proxies := tunnel.Proxies()
+	for _, proxy := range proxies {
+		if proxy == nil || proxy.Type() != C.EasyTier {
+			continue
+		}
+		if et, ok := proxy.Adapter().(*outbound.EasyTier); ok {
+			return et.ExtractedNetworks()
+		}
+	}
+	return `{"networks":[]}`
+}

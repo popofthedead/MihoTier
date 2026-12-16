@@ -117,7 +117,15 @@ class UnifiedVpnService : VpnService() {
         serviceScope.launch {
             _isRunning.collect { running ->
                 EasyTierRepository.refreshManagedState(running)
-                if (running) ensureTrafficPollingStarted()
+                if (running) {
+                    ensureTrafficPollingStarted()
+                    // Actively start the EasyTier bridge shortly after mihomo is up,
+                    // so DHCP + route discovery don't wait for user traffic.
+                    if (EasyTierRepository.bridgeEnabled.value) {
+                        kotlinx.coroutines.delay(1200L)
+                        EasyTierRepository.ensureBridgeStarted(this@UnifiedVpnService)
+                    }
+                }
             }
         }
     }

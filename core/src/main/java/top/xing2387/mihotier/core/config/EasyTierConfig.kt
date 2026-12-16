@@ -201,6 +201,7 @@ data class EasyTierRouteItem(
 
 data class EasyTierRuntimeState(
     val isRunning: Boolean = false,
+    val bridgeConnected: Boolean = false,
     val runningProfileId: String? = null,
     val runningProfileName: String = "",
     val allocatedIpv4: String = "",
@@ -242,6 +243,8 @@ object EasyTierRepository {
     private const val KEY_SELECTED_ID = "selected_profile_id"
     private const val KEY_LAST_ALLOCATED_IPV4 = "last_allocated_ipv4"
     private const val KEY_LAST_PROXY_CIDRS = "last_proxy_cidrs"
+    private const val KEY_DISCOVERED_NETWORKS = "discovered_easytier_networks"
+    private const val KEY_BRIDGE_ENABLED = "bridge_enabled"
     private const val KEY_MIGRATED_EPHEMERAL_LISTENERS = "migrated_ephemeral_listeners_v1"
     private const val KEY_MIGRATED_DEFAULTS_V2 = "migrated_defaults_v2"
 
@@ -267,6 +270,68 @@ object EasyTierRepository {
 
     private val _runningProfile = MutableStateFlow<EasyTierNetworkProfile?>(null)
     val runningProfile: StateFlow<EasyTierNetworkProfile?> = _runningProfile.asStateFlow()
+
+    // Bridge on/off is independent of the global VPN switch. Defaults to ON
+    // so existing users keep the previous behaviour until they toggle it off.
+    private val _bridgeEnabled = MutableStateFlow(true)
+    val bridgeEnabled: StateFlow<Boolean> = _bridgeEnabled.asStateFlow()
+
+    fun setBridgeEnabled(context: Context, enabled: Boolean) {
+        _bridgeEnabled.value = enabled
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_BRIDGE_ENABLED, enabled).apply()
+        if (_runtimeState.value.isRunning || UnifiedVpnService.isRunning()) {
+            UnifiedVpnService.reloadIfRunning(context)
+        }
+        if (!enabled) {
+            _runtimeState.value = _runtimeState.value.copy(
+                peers = emptyList(), routes = emptyList(), lastError = "",
+                isRunning = UnifiedVpnService.isRunning()
+            )
+        }
+    }
+
+    /** Networks discovered from the running EasyTier core (overlay + home LAN). */
+    fun getDiscoveredNetworks(context: Context): List<String> {
+        init(context)
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_DISCOVERED_NETWORKS, "").orEmpty()
+            .split(",").filter { it.isNotBlank() }.distinct()
+    }
+
+    /**
+     * Actively start the mihomo-managed EasyTier outbound and discover the
+     * DHCP-assigned virtual network plus advertised home LAN subnets.
+     * Must be called AFTER the VPN (and thus mihomo config with the outbound) is up.
+     */
+    fun ensureBridgeStarted(context: Context): Result<String> {
+        if (!_bridgeEnabled.value) return Result.failure(IllegalStateException("EasyTier 桥接开关未打开"))
+        if (!UnifiedVpnService.isRunning()) return Result.failure(IllegalStateException("请先启动 VPN"))
+        return try {
+            val statusRaw = Mobile.ensureEasyTierStarted(12000L)
+            val status = JSONObject(statusRaw)
+            val running = status.optBoolean("running", false)
+            if (!running) {
+                val err = status.optString("error_msg", "EasyTier 启动失败")
+                _runtimeState.value = _runtimeState.value.copy(lastError = err)
+                return Result.failure(IllegalStateException(err))
+            }
+            // Discover all networks to route through EasyTier.
+            val netRaw = Mobile.getEasyTierNetworks()
+            val networks = JSONObject(netRaw).optJSONArray("networks")?.let { arr ->
+                (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.distinct()
+            } ?: emptyList()
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_DISCOVERED_NETWORKS, networks.joinToString(",")).apply()
+            refreshManagedState(true)
+            // Reload mihomo config so the freshly discovered networks become rules/routes.
+            UnifiedVpnService.reloadIfRunning(context)
+            Result.success(networks.joinToString(", "))
+        } catch (e: Throwable) {
+            _runtimeState.value = _runtimeState.value.copy(lastError = "启动 EasyTier 失败: ${e.message}")
+            Result.failure(e)
+        }
+    }
 
     fun clearLastError() {
         _runtimeState.value = _runtimeState.value.copy(lastError = "")
@@ -363,6 +428,7 @@ object EasyTierRepository {
                 .apply()
         }
         initialized = true
+        _bridgeEnabled.value = prefs.getBoolean(KEY_BRIDGE_ENABLED, true)
         refreshManagedState(UnifiedVpnService.isRunning())
     }
 
@@ -626,6 +692,7 @@ object EasyTierRepository {
 
         _runtimeState.value = _runtimeState.value.copy(
             isRunning = vpnRunning,
+            bridgeConnected = vpnRunning && running,
             runningProfileId = if (vpnRunning) (profile?.id ?: _runtimeState.value.runningProfileId) else null,
             runningProfileName = if (vpnRunning) (profile?.instanceName ?: "easytier") else "",
             networkName = networkName,
@@ -684,7 +751,8 @@ object EasyTierRepository {
         profile?.proxyCidrs?.forEach { c ->
             normalizeToNetworkCidr(c)?.let { cidrs.add(it) }
         }
-        // Also honor previously discovered CIDRs persisted by older versions.
+        // Also honor dynamically discovered networks (overlay + home LAN) from the core.
+        getDiscoveredNetworks(context).forEach { c -> normalizeToNetworkCidr(c)?.let { cidrs.add(it) } }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.getString(KEY_LAST_PROXY_CIDRS, null)
             ?.split(",")
@@ -692,7 +760,7 @@ object EasyTierRepository {
             ?.forEach { c -> normalizeToNetworkCidr(c)?.let { cidrs.add(it) } }
 
         return EasyTierBridgeRoutingInfo(
-            enabled = profile != null && cidrs.isNotEmpty(),
+            enabled = profile != null && _bridgeEnabled.value,
             socks5Port = profile?.socks5Port ?: 10888,
             cidrs = cidrs.toList()
         )

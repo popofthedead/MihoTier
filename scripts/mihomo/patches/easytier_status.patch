@@ -1,5 +1,5 @@
 diff --git a/adapter/outbound/easytier.go b/adapter/outbound/easytier.go
-index 23962e6f..62edb55e 100644
+index 23962e6f..4933bfd1 100644
 --- a/adapter/outbound/easytier.go
 +++ b/adapter/outbound/easytier.go
 @@ -4,6 +4,7 @@ package outbound
@@ -10,7 +10,7 @@ index 23962e6f..62edb55e 100644
  	"errors"
  	"fmt"
  	"net"
-@@ -623,3 +624,160 @@ func writeInstanceID(stateDir, id string) error {
+@@ -623,3 +624,231 @@ func writeInstanceID(stateDir, id string) error {
  	path := filepath.Join(stateDir, easyTierInstanceIDFile)
  	return os.WriteFile(path, []byte(id+"\n"), 0o600)
  }
@@ -170,4 +170,75 @@ index 23962e6f..62edb55e 100644
 +		return `{"running":false,"error_msg":"status marshal failed","peers":[],"routes":[]}`
 +	}
 +	return string(b)
++}
++
++
++// EnsureStartedAndStatus actively starts the EasyTier instance (rather than
++// waiting for traffic to hit the outbound) and then returns the same JSON
++// snapshot as StatusJSON. This lets the Android app discover the DHCP-assigned
++// virtual IP and advertised proxy networks to build mihomo rules without the
++// chicken-and-egg problem of needing rules to trigger lazy start.
++func (e *EasyTier) EnsureStartedAndStatus(timeoutMs int64) string {
++if timeoutMs <= 0 || timeoutMs > 30000 {
++timeoutMs = 10000
++}
++ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
++defer cancel()
++if err := e.ensureStarted(ctx); err != nil {
++result := map[string]interface{}{
++"running": false,
++"error_msg": "EasyTier 启动失败/超时: " + err.Error(),
++"peers": []interface{}{},
++"routes": []interface{}{},
++}
++b, _ := json.Marshal(result)
++return string(b)
++}
++return e.StatusJSON()
++}
++
++// ExtractedNetworks returns all CIDRs this instance wants routed through it:
++// the overlay virtual network (from the DHCP-assigned IPv4) plus every
++// proxy_network advertised by peers (home LAN segments). JSON shape:
++// {"networks":["10.144.0.0/24","192.168.1.0/24",...]}.
++func (e *EasyTier) ExtractedNetworks() string {
++networks := []string{}
++instance, err := e.currentInstance()
++if err != nil || instance == nil || instance.State() != corehost.StateRunning {
++b, _ := json.Marshal(map[string]interface{}{"networks": networks})
++return string(b)
++}
++ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
++defer cancel()
++seen := map[string]bool{}
++add := func(cidr string) {
++cidr = strings.TrimSpace(cidr)
++if cidr == "" || seen[cidr] {
++return
++}
++seen[cidr] = true
++networks = append(networks, cidr)
++}
++// Overlay network from this node's DHCP-assigned IPv4.
++if info, err := instance.ShowNodeInfo(ctx); err == nil && info != nil {
++for _, cidr := range info.GetProxyCidrs() {
++add(cidr)
++}
++if ip, err := easytier.ParseNodeIPv4(info.GetIpv4Addr()); err == nil && ip.IsValid() {
++add(netip.PrefixFrom(ip, 24).String())
++}
++}
++// LAN segments advertised by every peer/route.
++if routes, err := instance.ListRoute(ctx); err == nil {
++for _, r := range routes {
++if r == nil {
++continue
++}
++for _, cidr := range r.GetProxyCidrs() {
++add(cidr)
++}
++}
++}
++b, _ := json.Marshal(map[string]interface{}{"networks": networks})
++return string(b)
 +}

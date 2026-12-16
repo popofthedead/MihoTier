@@ -89,6 +89,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,6 +106,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import top.xing2387.mihotier.core.config.EasyTierNetworkProfile
 import top.xing2387.mihotier.core.config.EasyTierPortForward
@@ -123,6 +126,7 @@ fun EasyTierScreen(
     onToggleVpn: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         EasyTierRepository.init(context)
@@ -131,6 +135,7 @@ fun EasyTierScreen(
     val profiles by EasyTierRepository.profiles.collectAsState()
     val selectedProfileId by EasyTierRepository.selectedProfileId.collectAsState()
     val runtimeState by EasyTierRepository.runtimeState.collectAsState()
+    val bridgeEnabled by EasyTierRepository.bridgeEnabled.collectAsState()
 
     val currentProfile = remember(profiles, selectedProfileId) {
         profiles.find { it.id == selectedProfileId } ?: profiles.firstOrNull() ?: EasyTierNetworkProfile()
@@ -1202,11 +1207,28 @@ fun EasyTierScreen(
                                             )
                                         }
 
-                                        Text(
-                                            text = "EasyTier 由 mihomo 内核原生托管（type: easytier），TCP/UDP 均支持。无需 SOCKS5 网关，也不再单独占用 VPN 网卡；随全局 VPN 开关启动与停止。",
-                                            fontSize = 12.sp,
-                                            color = AppTheme.colors.textSecondary
+                                        EasyTierSwitchItem(
+                                            title = "启用 EasyTier 内网桥接",
+                                            subtitle = "由 mihomo 内核托管（TCP+UDP）。独立于 VPN 开关：首次打开需先启动 VPN，桥接会自动连接并发现家里内网与虚拟网段",
+                                            checked = bridgeEnabled,
+                                            onCheckedChange = { v ->
+                                                EasyTierRepository.setBridgeEnabled(context, v)
+                                                if (v && vpnRunning) {
+                                                    coroutineScope.launch {
+                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                            EasyTierRepository.ensureBridgeStarted(context)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         )
+                                        if (bridgeEnabled && vpnRunning && runtimeState.peers.isEmpty()) {
+                                            Text(
+                                                text = "桥接已开启，正在连接并发现内网网段…可点下方“启动/连接”立即触发",
+                                                fontSize = 12.sp,
+                                                color = AppTheme.colors.textSecondary
+                                            )
+                                        }
                                     }
                                 }
 
@@ -1770,6 +1792,8 @@ fun EasyTierScreen(
                     runtimeState = runtimeState,
                     currentProfile = currentProfile,
                     isConfigModified = isConfigModified,
+                    bridgeEnabled = bridgeEnabled,
+                    vpnRunning = vpnRunning,
                     onStartNetwork = {
                         launchStartEasyTier(switchToStatusTab = false)
                     },
@@ -1779,6 +1803,18 @@ fun EasyTierScreen(
                     onStopNetwork = {
                         if (vpnRunning) onToggleVpn()
                         Toast.makeText(context, "已停止 VPN，EasyTier 出站随之关闭", Toast.LENGTH_SHORT).show()
+                    },
+                    onConnectBridge = {
+                        coroutineScope.launch {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                val r = EasyTierRepository.ensureBridgeStarted(context)
+                                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    Toast.makeText(context,
+                                        if (r.isSuccess) "EasyTier 已连接，发现网段: ${r.getOrNull()}" else "连接失败: ${r.exceptionOrNull()?.message}",
+                                        Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
                     },
                     onNavigateToLogs = onNavigateToLogs
                 )
@@ -2068,9 +2104,12 @@ private fun EasyTierRunningTab(
     runtimeState: top.xing2387.mihotier.core.config.EasyTierRuntimeState,
     currentProfile: EasyTierNetworkProfile,
     isConfigModified: Boolean = false,
+    bridgeEnabled: Boolean = true,
+    vpnRunning: Boolean = false,
     onStartNetwork: () -> Unit,
     onRestartNetwork: () -> Unit = {},
     onStopNetwork: () -> Unit,
+    onConnectBridge: () -> Unit = {},
     onNavigateToLogs: () -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2159,17 +2198,24 @@ private fun EasyTierRunningTab(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
+                            val bridgeConnected = runtimeState.bridgeConnected
                             Text(
-                                text = if (runtimeState.isRunning) "mihomo 托管运行中" else "组网未启动",
+                                text = when {
+                                    !vpnRunning -> "VPN 未启动"
+                                    !bridgeEnabled -> "桥接已关闭（仅 VPN）"
+                                    bridgeConnected -> "EasyTier 已连接"
+                                    else -> "VPN 已启动 · EasyTier 待连接"
+                                },
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AppTheme.colors.textPrimary
                             )
                             Text(
-                                text = if (runtimeState.isRunning) {
-                                    "实例: ${runtimeState.runningProfileName} · 已运行 ${runtimeState.uptimeSec}s"
-                                } else {
-                                    "点击启动 VPN，EasyTier 出站由 mihomo 自动托管"
+                                text = when {
+                                    !vpnRunning -> "点击启动 VPN 后再连接 EasyTier"
+                                    !bridgeEnabled -> "在配置页打开“启用 EasyTier 内网桥接”"
+                                    bridgeConnected -> "实例: ${runtimeState.runningProfileName} · 节点 ${runtimeState.peers.size}"
+                                    else -> "点击“连接”让 EasyTier 加入网络并自动发现内网"
                                 },
                                 fontSize = 12.sp,
                                 color = AppTheme.colors.textSecondary
@@ -2177,16 +2223,27 @@ private fun EasyTierRunningTab(
                         }
                     }
 
+                    val bridgeConnectedForBtn = runtimeState.bridgeConnected
                     Button(
-                        onClick = { if (runtimeState.isRunning) onStopNetwork() else onStartNetwork() },
+                        onClick = {
+                            when {
+                                !vpnRunning -> onStartNetwork()
+                                bridgeEnabled && !bridgeConnectedForBtn -> onConnectBridge()
+                                else -> onStopNetwork()
+                            }
+                        },
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (runtimeState.isRunning) Color(0xFFDC2626) else AppTheme.colors.brandPrimary
+                            containerColor = if (vpnRunning && (!bridgeEnabled || bridgeConnectedForBtn)) Color(0xFFDC2626) else AppTheme.colors.brandPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = if (runtimeState.isRunning) "停止" else "启动",
+                            text = when {
+                                !vpnRunning -> "启动 VPN"
+                                bridgeEnabled && !bridgeConnectedForBtn -> "连接"
+                                else -> "停止"
+                            },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White

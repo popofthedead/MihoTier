@@ -342,7 +342,11 @@ object ConfigManager {
         rawYaml: String
     ): String {
         val bridgeInfo = EasyTierRepository.getBridgeRoutingInfo(context)
-        if (!bridgeInfo.enabled || bridgeInfo.cidrs.isEmpty()) {
+        // The bridge toggle alone decides whether to inject the easytier outbound.
+        // CIDRs may be empty at first (DHCP not yet assigned); that is fine — the
+        // outbound must exist so it can be started and discover networks. Rules
+        // are (re)injected on a later reload once networks are discovered.
+        if (!bridgeInfo.enabled) {
             return rawYaml
         }
 
