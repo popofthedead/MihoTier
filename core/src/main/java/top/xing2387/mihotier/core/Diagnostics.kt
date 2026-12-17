@@ -35,6 +35,9 @@ object Diagnostics {
         val line = "[${now()}] $tag: $message"
         logs.add(line)
         while (logs.size > MAX_LOG) logs.poll()
+        // Also mirror to logcat so `adb logcat` can follow a live session
+        // without exporting a report every time.
+        android.util.Log.i("MihoTier/$tag", message)
     }
 
     @Synchronized private fun now() = fmt.format(Date())

@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -123,13 +124,27 @@ func QueryTrafficNowDown() int64 {
 	return 0
 }
 
+// easyTierProxyName is the fixed outbound name injected by the Android app
+// (ConfigManager.applyEasyTierBridge). Matching by name is more robust than by
+// adapter type, because mihomo wraps outbounds in several layers.
+const easyTierProxyName = "EasyTier-内网桥接"
+
 // findEasyTier locates the mihomo-managed EasyTier outbound among tunnel proxies.
-// mihomo wraps every parsed outbound in outbound.autoCloseProxyAdapter and then
-// adapter.Proxy, so a direct type assertion on proxy.Adapter() never matches;
-// the adapter has to be unwrapped first.
+// It first matches the known outbound name, then falls back to the adapter type.
+// mihomo wraps every parsed outbound (outbound.autoCloseProxyAdapter and
+// adapter.Proxy), so the concrete *outbound.EasyTier has to be unwrapped.
 func findEasyTier() *outbound.EasyTier {
-	for _, proxy := range tunnel.Proxies() {
-		if proxy == nil || proxy.Type() != C.EasyTier {
+	proxies := tunnel.Proxies()
+	if proxy, ok := proxies[easyTierProxyName]; ok && proxy != nil {
+		if et := unwrapEasyTier(proxy.Adapter()); et != nil {
+			return et
+		}
+	}
+	for _, proxy := range proxies {
+		if proxy == nil {
+			continue
+		}
+		if proxy.Type() != C.EasyTier {
 			continue
 		}
 		if et := unwrapEasyTier(proxy.Adapter()); et != nil {
@@ -140,18 +155,61 @@ func findEasyTier() *outbound.EasyTier {
 }
 
 // unwrapEasyTier peels the adapter wrappers mihomo adds around an outbound.
+// Two unwrapping shapes are handled:
+//   - autoCloseProxyAdapter.UnwrapAdapter() (added by our mihomo patch)
+//   - C.ProxyAdapter.Unwrap(metadata, touch) from proxy groups, which may
+//     return a C.Proxy whose Adapter() is the concrete outbound.
 func unwrapEasyTier(adapter C.ProxyAdapter) *outbound.EasyTier {
 	for i := 0; i < 8 && adapter != nil; i++ {
 		if et, ok := adapter.(*outbound.EasyTier); ok {
 			return et
 		}
-		unwrapper, ok := adapter.(interface{ UnwrapAdapter() C.ProxyAdapter })
-		if !ok {
-			break
+		if unwrapper, ok := adapter.(interface{ UnwrapAdapter() C.ProxyAdapter }); ok {
+			next := unwrapper.UnwrapAdapter()
+			if next == nil || next == adapter {
+				break
+			}
+			adapter = next
+			continue
 		}
-		adapter = unwrapper.UnwrapAdapter()
+		if group, ok := adapter.(C.Proxy); ok {
+			inner := group.Unwrap(nil, false)
+			if inner == nil {
+				break
+			}
+			adapter = inner.Adapter()
+			continue
+		}
+		break
 	}
 	return nil
+}
+
+// DumpProxies returns a JSON description of every proxy mihomo registered,
+// so the Android side can report exactly what is (or is not) present.
+func DumpProxies() string {
+	type entry struct {
+		Name      string `json:"name"`
+		Type      string `json:"type"`
+		Adapter   string `json:"adapter"`
+		Unwrapped string `json:"unwrapped"`
+	}
+	list := make([]entry, 0)
+	for name, proxy := range tunnel.Proxies() {
+		if proxy == nil {
+			continue
+		}
+		e := entry{Name: name, Type: proxy.Type().String()}
+		if a := proxy.Adapter(); a != nil {
+			e.Adapter = fmt.Sprintf("%T", a)
+			if et := unwrapEasyTier(a); et != nil {
+				e.Unwrapped = "EasyTier"
+			}
+		}
+		list = append(list, e)
+	}
+	b, _ := json.Marshal(list)
+	return string(b)
 }
 
 // QueryEasyTierStatus returns a JSON snapshot of the mihomo-managed EasyTier

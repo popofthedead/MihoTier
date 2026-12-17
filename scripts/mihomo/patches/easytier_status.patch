@@ -1,5 +1,5 @@
 diff --git a/adapter/outbound/base.go b/adapter/outbound/base.go
-index d6942ba0..064f1ee4 100644
+index d6942ba0..04cf4c11 100644
 --- a/adapter/outbound/base.go
 +++ b/adapter/outbound/base.go
 @@ -407,6 +407,12 @@ func (p *autoCloseProxyAdapter) Close() error {
@@ -8,7 +8,7 @@ index d6942ba0..064f1ee4 100644
  
 +// UnwrapAdapter exposes the wrapped adapter so callers (e.g. the Android status bridge)
 +// can reach the concrete outbound behind mihomo's auto-close wrapper.
-+func (p *autoCloseProxyAdapter) UnwrapAdapter() ProxyAdapter {
++func (p *autoCloseProxyAdapter) UnwrapAdapter() C.ProxyAdapter {
 +	return p.ProxyAdapter
 +}
 +

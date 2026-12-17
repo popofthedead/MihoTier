@@ -322,7 +322,11 @@ object EasyTierRepository {
             if (!running) {
                 val err = status.optString("error_msg", "EasyTier 启动失败")
                 _runtimeState.value = _runtimeState.value.copy(lastError = err)
+                // Dump what mihomo actually registered so the failure is diagnosable
+                // instead of just "not found".
+                val dumped = runCatching { Mobile.dumpProxies() }.getOrElse { "dump-error: ${it.message}" }
                 Diagnostics.log("Bridge", "start failed: $err")
+                Diagnostics.log("Bridge", "registered proxies: $dumped")
                 return Result.failure(IllegalStateException(err))
             }
             val netRaw = Mobile.getEasyTierNetworks()
