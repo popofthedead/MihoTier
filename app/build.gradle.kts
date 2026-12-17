@@ -11,8 +11,8 @@ android {
         applicationId = "top.xing2387.mihotier"
         minSdk = 24
         targetSdk = 36
-        versionCode = 10450
-        versionName = "1.4.6"
+        versionCode = 10460
+        versionName = "1.4.7"
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a"))
