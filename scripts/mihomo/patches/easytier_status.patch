@@ -1,3 +1,20 @@
+diff --git a/adapter/outbound/base.go b/adapter/outbound/base.go
+index d6942ba0..064f1ee4 100644
+--- a/adapter/outbound/base.go
++++ b/adapter/outbound/base.go
+@@ -407,6 +407,12 @@ func (p *autoCloseProxyAdapter) Close() error {
+ 	return p.closeErr
+ }
+ 
++// Unwrap exposes the wrapped adapter so callers (e.g. the Android status bridge)
++// can reach the concrete outbound behind mihomo's auto-close wrapper.
++func (p *autoCloseProxyAdapter) Unwrap() ProxyAdapter {
++	return p.ProxyAdapter
++}
++
+ func NewAutoCloseProxyAdapter(adapter ProxyAdapter) ProxyAdapter {
+ 	proxy := &autoCloseProxyAdapter{
+ 		ProxyAdapter: adapter,
 diff --git a/adapter/outbound/easytier.go b/adapter/outbound/easytier.go
 index 23962e6f..aa11307d 100644
 --- a/adapter/outbound/easytier.go

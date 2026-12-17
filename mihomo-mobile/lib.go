@@ -123,18 +123,43 @@ func QueryTrafficNowDown() int64 {
 	return 0
 }
 
+// findEasyTier locates the mihomo-managed EasyTier outbound among tunnel proxies.
+// mihomo wraps every parsed outbound in outbound.autoCloseProxyAdapter and then
+// adapter.Proxy, so a direct type assertion on proxy.Adapter() never matches;
+// the adapter has to be unwrapped first.
+func findEasyTier() *outbound.EasyTier {
+	for _, proxy := range tunnel.Proxies() {
+		if proxy == nil || proxy.Type() != C.EasyTier {
+			continue
+		}
+		if et := unwrapEasyTier(proxy.Adapter()); et != nil {
+			return et
+		}
+	}
+	return nil
+}
+
+// unwrapEasyTier peels the adapter wrappers mihomo adds around an outbound.
+func unwrapEasyTier(adapter C.ProxyAdapter) *outbound.EasyTier {
+	for i := 0; i < 8 && adapter != nil; i++ {
+		if et, ok := adapter.(*outbound.EasyTier); ok {
+			return et
+		}
+		unwrapper, ok := adapter.(interface{ Unwrap() C.ProxyAdapter })
+		if !ok {
+			break
+		}
+		adapter = unwrapper.Unwrap()
+	}
+	return nil
+}
+
 // QueryEasyTierStatus returns a JSON snapshot of the mihomo-managed EasyTier
 // outbound. It returns "{}" when the outbound is not configured or not ready.
 // Exposed to Android so the status page can render without a separate JNI core.
 func QueryEasyTierStatus() string {
-	proxies := tunnel.Proxies()
-	for _, proxy := range proxies {
-		if proxy == nil || proxy.Type() != C.EasyTier {
-			continue
-		}
-		if et, ok := proxy.Adapter().(*outbound.EasyTier); ok {
-			return et.StatusJSON()
-		}
+	if et := findEasyTier(); et != nil {
+		return et.StatusJSON()
 	}
 	return "{}"
 }
@@ -143,14 +168,8 @@ func QueryEasyTierStatus() string {
 // and returns its status JSON. timeoutMs bounds how long to wait for the
 // overlay instance to become ready.
 func EnsureEasyTierStarted(timeoutMs int64) string {
-	proxies := tunnel.Proxies()
-	for _, proxy := range proxies {
-		if proxy == nil || proxy.Type() != C.EasyTier {
-			continue
-		}
-		if et, ok := proxy.Adapter().(*outbound.EasyTier); ok {
-			return et.EnsureStartedAndStatus(timeoutMs)
-		}
+	if et := findEasyTier(); et != nil {
+		return et.EnsureStartedAndStatus(timeoutMs)
 	}
 	return `{"running":false,"error_msg":"未找到 EasyTier 出站（请确认桥接开关已打开）","peers":[],"routes":[]}`
 }
@@ -158,14 +177,8 @@ func EnsureEasyTierStarted(timeoutMs int64) string {
 // GetEasyTierNetworks returns the CIDRs (overlay virtual net + advertised home
 // LAN segments) that should be routed through the EasyTier outbound.
 func GetEasyTierNetworks() string {
-	proxies := tunnel.Proxies()
-	for _, proxy := range proxies {
-		if proxy == nil || proxy.Type() != C.EasyTier {
-			continue
-		}
-		if et, ok := proxy.Adapter().(*outbound.EasyTier); ok {
-			return et.ExtractedNetworks()
-		}
+	if et := findEasyTier(); et != nil {
+		return et.ExtractedNetworks()
 	}
 	return `{"networks":[]}`
 }
