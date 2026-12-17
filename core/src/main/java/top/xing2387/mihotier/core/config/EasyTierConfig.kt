@@ -298,6 +298,8 @@ object EasyTierRepository {
             .split(",").filter { it.isNotBlank() }.distinct()
     }
 
+    @Volatile private var _bridgeConnecting: Boolean = false
+
     /**
      * Actively start the mihomo-managed EasyTier outbound and discover the
      * DHCP-assigned virtual network plus advertised home LAN subnets.
@@ -306,31 +308,43 @@ object EasyTierRepository {
     fun ensureBridgeStarted(context: Context): Result<String> {
         if (!_bridgeEnabled.value) return Result.failure(IllegalStateException("EasyTier 桥接开关未打开"))
         if (!UnifiedVpnService.isRunning()) return Result.failure(IllegalStateException("请先启动 VPN"))
+        if (_bridgeConnecting) {
+            Diagnostics.log("Bridge", "already connecting, skip")
+            return Result.success("连接中")
+        }
+        _bridgeConnecting = true
         return try {
-            val statusRaw = Mobile.ensureEasyTierStarted(12000L)
+            val statusRaw = Mobile.ensureEasyTierStarted(15000L)
             val status = JSONObject(statusRaw)
             val running = status.optBoolean("running", false)
             if (!running) {
                 val err = status.optString("error_msg", "EasyTier 启动失败")
                 _runtimeState.value = _runtimeState.value.copy(lastError = err)
+                Diagnostics.log("Bridge", "start failed: $err")
                 return Result.failure(IllegalStateException(err))
             }
-            // Discover all networks to route through EasyTier.
             val netRaw = Mobile.getEasyTierNetworks()
             val networks = JSONObject(netRaw).optJSONArray("networks")?.let { arr ->
-                (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.distinct()
+                (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.distinct().sorted()
             } ?: emptyList()
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putString(KEY_DISCOVERED_NETWORKS, networks.joinToString(",")).apply()
+            val sig = networks.joinToString(",")
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val oldSig = prefs.getString(KEY_DISCOVERED_NETWORKS, "").orEmpty()
+            prefs.edit().putString(KEY_DISCOVERED_NETWORKS, sig).apply()
+            Diagnostics.log("Bridge", "started OK, networks=[$sig], changed=${sig != oldSig}")
             refreshManagedState(true)
-            // NOTE: do not auto-reload the whole VPN here — restarting mihomo right
-            // after VPN startup caused the tunnel to close on some devices. The
-            // discovered networks are persisted and will be used on the next
-            // config build; users can trigger a reload explicitly if needed.
-            Result.success(networks.joinToString(", "))
+            // Reload mihomo only when the discovered rule set actually changed.
+            // The signature guard prevents the restart loop that broke v1.4.0.
+            if (sig != oldSig && sig.isNotBlank()) {
+                UnifiedVpnService.reloadIfRunning(context)
+            }
+            Result.success(sig)
         } catch (e: Throwable) {
             _runtimeState.value = _runtimeState.value.copy(lastError = "启动 EasyTier 失败: ${e.message}")
+            Diagnostics.log("Bridge", "exception: ${e.javaClass.simpleName}: ${e.message}")
             Result.failure(e)
+        } finally {
+            _bridgeConnecting = false
         }
     }
 

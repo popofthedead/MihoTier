@@ -118,7 +118,18 @@ class UnifiedVpnService : VpnService() {
         serviceScope.launch {
             _isRunning.collect { running ->
                 EasyTierRepository.refreshManagedState(running)
-                if (running) ensureTrafficPollingStarted()
+                if (running) {
+                    ensureTrafficPollingStarted()
+                    // Auto-start the mihomo-managed EasyTier node shortly after
+                    // the tunnel is up, and reload rules once when networks are
+                    // discovered. Async so the 15s native call never blocks this
+                    // collector; a signature guard inside ensureBridgeStarted
+                    // prevents repeated reload loops.
+                    serviceScope.launch {
+                        kotlinx.coroutines.delay(1500L)
+                        EasyTierRepository.ensureBridgeStarted(this@UnifiedVpnService)
+                    }
+                }
             }
         }
     }
