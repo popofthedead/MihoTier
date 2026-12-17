@@ -163,7 +163,7 @@ git tag v1.5.1 && git push origin v1.5.1
 
 ```bash
 # 1. 克隆（含子模块）
-git clone --recurse-submodules https://github.com/<your-fork>/MihoTier.git
+git clone --recurse-submodules https://github.com/popofthedead/MihoTier.git
 cd MihoTier
 
 # 2. 安装 gomobile
