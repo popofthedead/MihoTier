@@ -1,5 +1,7 @@
 package top.xing2387.mihotier.core.config
 
+import top.xing2387.mihotier.core.Diagnostics
+
 import mobile.Mobile
 
 import android.content.Context
