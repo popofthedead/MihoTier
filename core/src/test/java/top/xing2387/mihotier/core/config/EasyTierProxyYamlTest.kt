@@ -17,7 +17,8 @@ class EasyTierProxyYamlTest {
 
     @Test
     fun buildProxyBlock_containsNativeEasytierWithUdp() {
-        val block = EasyTierProxyYaml.buildProxyBlock("EasyTier-内网桥接", profile, peers, listOf("192.168.1.0/24"))
+        // Phone case: no proxy-networks passed (it owns no LAN to announce).
+        val block = EasyTierProxyYaml.buildProxyBlock("EasyTier-内网桥接", profile, peers)
         assertTrue(block.contains("type: easytier"))
         assertTrue(block.contains("udp: true"))
         assertTrue(block.contains("network-name: \"my-net\""))
