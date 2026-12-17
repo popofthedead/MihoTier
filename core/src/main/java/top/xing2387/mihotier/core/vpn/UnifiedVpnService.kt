@@ -118,18 +118,7 @@ class UnifiedVpnService : VpnService() {
         serviceScope.launch {
             _isRunning.collect { running ->
                 EasyTierRepository.refreshManagedState(running)
-                if (running) {
-                    ensureTrafficPollingStarted()
-                    // Auto-start the mihomo-managed EasyTier node shortly after
-                    // the tunnel is up, and reload rules once when networks are
-                    // discovered. Async so the 15s native call never blocks this
-                    // collector; a signature guard inside ensureBridgeStarted
-                    // prevents repeated reload loops.
-                    serviceScope.launch {
-                        kotlinx.coroutines.delay(1500L)
-                        EasyTierRepository.ensureBridgeStarted(this@UnifiedVpnService)
-                    }
-                }
+                if (running) ensureTrafficPollingStarted()
             }
         }
     }
@@ -345,6 +334,13 @@ class UnifiedVpnService : VpnService() {
                         Mobile.startWithFd(filesDir.absolutePath, configStr, fd.toLong())
                         Diagnostics.log("VPN", "Mihomo startWithFd OK fd=$fd")
                         Log.i(TAG, "Mihomo started successfully!")
+                        // NOW the EasyTier outbound is loaded into mihomo's proxy
+                        // registry. Trigger the bridge connect here (async, after
+                        // this IO block) instead of from the _isRunning collector,
+                        // which fires before startWithFd has parsed the config.
+                        serviceScope.launch {
+                            EasyTierRepository.ensureBridgeStarted(this@UnifiedVpnService)
+                        }
                     } catch (e: Exception) {
                         Diagnostics.log("VPN", "Mihomo startWithFd FAILED fd=$fd: ${e.javaClass.simpleName}: ${e.message}")
                         Log.e(TAG, "Mihomo startWithFd threw exception!", e)
