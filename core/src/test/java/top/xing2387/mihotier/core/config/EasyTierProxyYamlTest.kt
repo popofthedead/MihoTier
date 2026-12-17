@@ -25,9 +25,20 @@ class EasyTierProxyYamlTest {
         assertTrue(block.contains("ipv4: \"10.144.0.9/24\""))
         assertTrue(block.contains("no-listener: true"))
         assertTrue(block.contains("- \"tcp://public.easytier.top:11010\""))
+        assertFalse(block.contains("socks5"))
+        // The phone must not announce subnets it does not own: "子网代理" is
+        // for the node that actually sits on that LAN (e.g. the home node).
+        assertFalse(block.contains("proxy-networks:"))
+    }
+
+    @Test
+    fun buildProxyBlock_onlyEmitsProxyNetworksWhenExplicitlyGiven() {
+        // The home node case: it announces its LAN so peers can reach it.
+        val block = EasyTierProxyYaml.buildProxyBlock(
+            "home", profile, peers, listOf("192.168.1.0/24")
+        )
         assertTrue(block.contains("proxy-networks:"))
         assertTrue(block.contains("- \"192.168.1.0/24\""))
-        assertFalse(block.contains("socks5"))
     }
 
     @Test

@@ -183,9 +183,25 @@ class UnifiedVpnService : VpnService() {
             val easyTierBridge = EasyTierRepository.getBridgeRoutingInfo(this@UnifiedVpnService)
 
             val configStr = ConfigManager.getConfig(this@UnifiedVpnService)
+            // Diagnostics must isolate OUR bridge from the user's own rules:
+            // counting every "IP-CIDR" line says nothing about the EasyTier bridge.
             val hasEt = configStr.contains("type: easytier")
-            val ruleCount = configStr.lines().count { it.trim().startsWith("- IP-CIDR") }
-            Diagnostics.log("VPN", "config generated len=${configStr.length}, hasEasytierOutbound=$hasEt, rules=$ruleCount")
+            val etRuleCount = configStr.lines().count { it.contains("EasyTier-内网桥接") && it.contains("IP-CIDR") }
+            val etRuleCidrs = configStr.lines()
+                .filter { it.contains("EasyTier-内网桥接") && it.contains("IP-CIDR") }
+                .map { it.substringAfter("IP-CIDR,").substringBefore(",") }
+                .distinct()
+            val etProxyNetworks = run {
+                val idx = configStr.indexOf("proxy-networks:")
+                if (idx < 0) emptyList() else configStr.substring(idx).lines().drop(1)
+                    .takeWhile { it.trimStart().startsWith("-") }
+                    .map { it.trim().removePrefix("-").trim().trim('"') }
+            }
+            Diagnostics.log(
+                "VPN",
+                "config len=${configStr.length}, hasEasytierOutbound=$hasEt, " +
+                    "etRules=$etRuleCount cidrs=$etRuleCidrs, outboundProxyNetworks=$etProxyNetworks"
+            )
             val configuredMode = ConfigManager.getConfiguredClashMode(this@UnifiedVpnService)
                 currentModeName = when (configuredMode) {
                     "global" -> "全局"

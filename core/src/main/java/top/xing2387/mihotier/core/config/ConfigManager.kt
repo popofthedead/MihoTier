@@ -395,7 +395,12 @@ object ConfigManager {
             return rawYaml
         }
 
-        val proxyBlock = EasyTierProxyYaml.buildProxyBlock(proxyName, profile, peers, bridgeInfo.cidrStrings)
+        // NOTE: do NOT pass bridgeInfo.cidrStrings as proxy-networks. In EasyTier
+        // "子网代理" means "a subnet this node announces to the whole overlay"
+        // (e.g. the home node announcing 192.168.1.0/24). The phone only joins
+        // the overlay and dials those subnets, so announcing them from here
+        // would be wrong. Routing is done by the IP-CIDR rules below.
+        val proxyBlock = EasyTierProxyYaml.buildProxyBlock(proxyName, profile, peers)
         yaml = EasyTierProxyYaml.upsertNamedProxy(yaml, proxyName, proxyBlock)
 
         val easyTierRules = bridgeInfo.cidrStrings.map { cidr ->
