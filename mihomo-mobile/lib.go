@@ -145,11 +145,11 @@ func unwrapEasyTier(adapter C.ProxyAdapter) *outbound.EasyTier {
 		if et, ok := adapter.(*outbound.EasyTier); ok {
 			return et
 		}
-		unwrapper, ok := adapter.(interface{ Unwrap() C.ProxyAdapter })
+		unwrapper, ok := adapter.(interface{ UnwrapAdapter() C.ProxyAdapter })
 		if !ok {
 			break
 		}
-		adapter = unwrapper.Unwrap()
+		adapter = unwrapper.UnwrapAdapter()
 	}
 	return nil
 }

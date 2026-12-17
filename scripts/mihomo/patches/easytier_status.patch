@@ -6,9 +6,9 @@ index d6942ba0..064f1ee4 100644
  	return p.closeErr
  }
  
-+// Unwrap exposes the wrapped adapter so callers (e.g. the Android status bridge)
++// UnwrapAdapter exposes the wrapped adapter so callers (e.g. the Android status bridge)
 +// can reach the concrete outbound behind mihomo's auto-close wrapper.
-+func (p *autoCloseProxyAdapter) Unwrap() ProxyAdapter {
++func (p *autoCloseProxyAdapter) UnwrapAdapter() ProxyAdapter {
 +	return p.ProxyAdapter
 +}
 +
