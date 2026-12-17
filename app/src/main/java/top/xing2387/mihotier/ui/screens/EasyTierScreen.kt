@@ -111,8 +111,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import top.xing2387.mihotier.core.config.EasyTierNetworkProfile
-import top.xing2387.mihotier.core.config.EasyTierPortForward
 import top.xing2387.mihotier.core.config.EasyTierRepository
+import top.xing2387.mihotier.core.config.EasyTierTomlParser
 import top.xing2387.mihotier.core.vpn.UnifiedVpnService
 import top.xing2387.mihotier.core.config.NetworkingMethod
 import top.xing2387.mihotier.ui.theme.AppTheme
@@ -157,7 +157,6 @@ fun EasyTierScreen(
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showTomlEditorSheet by remember { mutableStateOf(false) }
     var showDualCoreGuideDialog by remember { mutableStateOf(false) }
-    var showAddPortForwardDialog by remember { mutableStateOf(false) }
 
     var showSecretPassword by remember { mutableStateOf(false) }
     var newPeerUrlInput by remember { mutableStateOf("") }
@@ -165,7 +164,6 @@ fun EasyTierScreen(
     var newListenerUrlInput by remember { mutableStateOf("") }
 
     var advancedExpanded by remember { mutableStateOf(false) }
-    var portForwardExpanded by remember { mutableStateOf(false) }
 
     val runningProfile by EasyTierRepository.runningProfile.collectAsState()
     val isCurrentProfileRunning = runtimeState.isRunning && (runningProfile?.id == currentProfile.id || runtimeState.runningProfileId == currentProfile.id)
@@ -277,7 +275,7 @@ fun EasyTierScreen(
                     IconButton(onClick = { showDualCoreGuideDialog = true }) {
                         Icon(
                             imageVector = Icons.Default.Hub,
-                            contentDescription = "双核桥接指南",
+                            contentDescription = "内网桥接说明",
                             tint = AppTheme.colors.statusInfoText
                         )
                     }
@@ -313,7 +311,7 @@ fun EasyTierScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "编辑配置文件",
+                                text = "导入配置",
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp
                             )
@@ -324,7 +322,7 @@ fun EasyTierScreen(
                                     shape = RoundedCornerShape(6.dp)
                                 ) {
                                     Text(
-                                        text = "自定义 TOML",
+                                        text = "已导入",
                                         color = AppTheme.colors.statusWarningText,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
@@ -1151,10 +1149,7 @@ fun EasyTierScreen(
                                     )
                                     Text(
                                         text = buildString {
-                                            append(if (currentProfile.noTun) "No-TUN 双核共存" else "独立 TUN 模式")
-                                            if (currentProfile.socks5Enabled) {
-                                                append(" · SOCKS5 :${currentProfile.socks5Port}")
-                                            }
+                                            append("mihomo 内核托管 (TCP+UDP)")
                                             if (currentProfile.proxyCidrs.isNotEmpty()) {
                                                 append(" · 子网代理(${currentProfile.proxyCidrs.size})")
                                             }
@@ -1201,7 +1196,7 @@ fun EasyTierScreen(
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = "MihoTier 双核无冲突桥接设置",
+                                                text = "EasyTier 内网桥接设置",
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = AppTheme.colors.statusInfoText
@@ -1477,7 +1472,7 @@ fun EasyTierScreen(
                                 )
                                 EasyTierSwitchItem(
                                     title = "启用用户态协议栈 (use_smoltcp)",
-                                    subtitle = "为子网代理和 SOCKS5 启用内置 smoltcp 网络栈",
+                                    subtitle = "为子网代理启用内置 smoltcp 网络栈（由 EasyTier 内核使用）",
                                     checked = currentProfile.useSmoltcp,
                                     onCheckedChange = { v -> updateCurrent { it.copy(useSmoltcp = v) } }
                                 )
@@ -1522,157 +1517,6 @@ fun EasyTierScreen(
                     }
                 }
 
-                // 3. Port Forward Expandable Card (端口转发)
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = AppTheme.colors.cardBackground),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                    border = BorderStroke(1.dp, AppTheme.colors.cardBorder)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { portForwardExpanded = !portForwardExpanded }
-                                .padding(18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(AppTheme.colors.statusWarningBg),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.SwapHoriz,
-                                        contentDescription = null,
-                                        tint = AppTheme.colors.statusWarningText,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = "端口转发",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = AppTheme.colors.textPrimary
-                                    )
-                                    Text(
-                                        text = if (currentProfile.portForwards.isEmpty()) {
-                                            "将本机端口映射至虚拟内网其他节点"
-                                        } else {
-                                            "已配置 ${currentProfile.portForwards.size} 条端口映射规则"
-                                        },
-                                        fontSize = 12.sp,
-                                        color = AppTheme.colors.textSecondary
-                                    )
-                                }
-                            }
-
-                            Icon(
-                                imageVector = if (portForwardExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = "展开端口转发",
-                                tint = AppTheme.colors.textSecondary
-                            )
-                        }
-
-                        AnimatedVisibility(visible = portForwardExpanded) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                HorizontalDivider(color = AppTheme.colors.divider)
-
-                                currentProfile.portForwards.forEachIndexed { idx, pf ->
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = AppTheme.colors.surfaceVariant,
-                                        border = BorderStroke(1.dp, AppTheme.colors.innerBorder)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Surface(
-                                                    color = AppTheme.colors.statusInfoBg,
-                                                    shape = RoundedCornerShape(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = pf.proto.uppercase(),
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = AppTheme.colors.statusInfoText,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = "${pf.bindAddr} ➔ ${pf.dstAddr}",
-                                                    fontSize = 13.sp,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    color = AppTheme.colors.textPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = {
-                                                    updateCurrent {
-                                                        it.copy(
-                                                            portForwards = it.portForwards.filterIndexed { i, _ -> i != idx }
-                                                        )
-                                                    }
-                                                },
-                                                modifier = Modifier.size(28.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.DeleteOutline,
-                                                    contentDescription = "删除规则",
-                                                    tint = AppTheme.colors.statusDangerText,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                OutlinedButton(
-                                    onClick = { showAddPortForwardDialog = true },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, AppTheme.colors.tabSelectedBg)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Add,
-                                        contentDescription = null,
-                                        tint = AppTheme.colors.statusInfoText,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "添加端口转发规则",
-                                        color = AppTheme.colors.statusInfoText,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
 
                 // 4. Primary Run / Stop / Restart Network Pill Button
                 if (isCurrentProfileRunning && isConfigModified) {
@@ -1926,115 +1770,48 @@ fun EasyTierScreen(
     }
 
     // Add Port Forward Rule Dialog
-    if (showAddPortForwardDialog) {
-        var proto by remember { mutableStateOf("tcp") }
-        var bindAddr by remember { mutableStateOf("0.0.0.0:8080") }
-        var dstAddr by remember { mutableStateOf("10.144.144.2:80") }
-
-        AlertDialog(
-            onDismissRequest = { showAddPortForwardDialog = false },
-            title = { Text("添加端口转发规则", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("tcp", "udp").forEach { p ->
-                            FilterChip(
-                                selected = proto == p,
-                                onClick = { proto = p },
-                                label = { Text(p.uppercase(), fontWeight = FontWeight.Bold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = AppTheme.colors.tabSelectedBg,
-                                    selectedLabelColor = AppTheme.colors.tabSelectedText,
-                                    containerColor = AppTheme.colors.surfaceVariant,
-                                    labelColor = AppTheme.colors.textSecondary
-                                )
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = bindAddr,
-                        onValueChange = { bindAddr = it },
-                        label = { Text("本地监听地址 (bind_addr)") },
-                        placeholder = { Text("0.0.0.0:8080") },
-                        singleLine = true,
-                        colors = appTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    OutlinedTextField(
-                        value = dstAddr,
-                        onValueChange = { dstAddr = it },
-                        label = { Text("目标内网地址 (dst_addr)") },
-                        placeholder = { Text("10.144.144.2:80") },
-                        singleLine = true,
-                        colors = appTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (bindAddr.contains(":") && dstAddr.contains(":")) {
-                            updateCurrent {
-                                it.copy(
-                                    portForwards = it.portForwards + EasyTierPortForward(
-                                        proto = proto,
-                                        bindAddr = bindAddr.trim(),
-                                        dstAddr = dstAddr.trim()
-                                    )
-                                )
-                            }
-                            showAddPortForwardDialog = false
-                        } else {
-                            Toast.makeText(context, "请填写完整的 IP:端口 格式", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AppTheme.colors.brandPrimary)
-                ) {
-                    Text("添加")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddPortForwardDialog = false }) {
-                    Text("取消")
-                }
-            }
-        )
-    }
 
     // Full-screen TOML Config Editor / Inspector Modal
     if (showTomlEditorSheet) {
         EasyTierTomlEditorDialog(
             profile = currentProfile,
             onDismiss = { showTomlEditorSheet = false },
-            onSave = { useCustom, customTomlText ->
-                updateCurrent {
-                    it.copy(
-                        useCustomToml = useCustom,
-                        customToml = customTomlText
-                    )
-                }
-                showTomlEditorSheet = false
-                Toast.makeText(context, "已保存 TOML 配置", Toast.LENGTH_SHORT).show()
+            onImport = { tomlText ->
+                val result = EasyTierTomlParser.parse(tomlText)
+                result.fold(
+                    onSuccess = { parsed ->
+                        updateCurrent { EasyTierTomlParser.applyTo(it, parsed) }
+                        showTomlEditorSheet = false
+                        val warn = if (parsed.warnings.isEmpty()) "" else "（${parsed.warnings.size} 项已忽略）"
+                        Toast.makeText(
+                            context,
+                            "已导入：${parsed.networkName}，${parsed.peers.size} 个对端$warn",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    },
+                    onFailure = { e ->
+                        Toast.makeText(context, "导入失败：${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                )
             }
         )
     }
 
     // Dual-Core Mihomo + EasyTier Linkage Guide Dialog
     if (showDualCoreGuideDialog) {
-        val socksPort = currentProfile.socks5Port
         val sampleYaml = """
             proxies:
-              - name: "EasyTier-内网网关"
-                type: socks5
-                server: 127.0.0.1
-                port: $socksPort
+              - name: "EasyTier-内网桥接"
+                type: easytier
+                network-name: "${currentProfile.networkName}"
+                network-secret: "<your-secret>"
+                dhcp: true
+                peers:
+                  - "tcp://public.easytier.top:11010"
                 udp: true
 
             rules:
-              - IP-CIDR,10.144.144.0/24,EasyTier-内网网关,no-resolve
+              - IP-CIDR,10.126.0.0/16,EasyTier-内网桥接,no-resolve
         """.trimIndent()
 
         AlertDialog(
@@ -2047,7 +1824,7 @@ fun EasyTierScreen(
                         tint = AppTheme.colors.statusInfoText
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("MihoTier 双核无冲突联动说明", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text("MihoTier 内网桥接说明", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 }
             },
             text = {
@@ -2058,7 +1835,7 @@ fun EasyTierScreen(
                         color = AppTheme.colors.textSecondary
                     )
                     Text(
-                        text = "1. EasyTier 开启 No-TUN (用户态协议栈) 并在本地监听 SOCKS5 端口 (127.0.0.1:$socksPort)。\n2. Mihomo 接管系统 TUN 并通过 IP-CIDR 规则将虚拟内网网段 (如 10.144.144.0/24) 自动分流至 EasyTier SOCKS5 网关。",
+                        text = "1. EasyTier 由 mihomo 内核原生托管（type: easytier 出站，TCP+UDP），不再使用本地 SOCKS5 网关。\n2. 启动 VPN 后自动连接 EasyTier，通过 DHCP 获取虚拟 IP，并自动发现虚拟网段与家里局域网段。\n3. Mihomo 将这些网段注入为最高优先级的 IP-CIDR 规则，流量直接交给 EasyTier 出站。",
                         fontSize = 12.sp,
                         color = AppTheme.colors.textSecondary
                     )
@@ -2569,19 +2346,9 @@ private fun EasyTierSwitchItem(
 private fun EasyTierTomlEditorDialog(
     profile: EasyTierNetworkProfile,
     onDismiss: () -> Unit,
-    onSave: (useCustom: Boolean, customToml: String) -> Unit
+    onImport: (String) -> Unit
 ) {
-    val context = LocalContext.current
-    val generatedToml = remember(profile) {
-        profile.copy(useCustomToml = false).toTomlString()
-    }
-    var useCustom by remember { mutableStateOf(profile.useCustomToml) }
-    var tomlText by remember {
-        mutableStateOf(
-            if (profile.useCustomToml && profile.customToml.isNotBlank()) profile.customToml else generatedToml
-        )
-    }
-    var validationResult by remember { mutableStateOf<String?>(null) }
+    var tomlText by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2592,122 +2359,61 @@ private fun EasyTierTomlEditorDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "EasyTier TOML 配置文件",
+                    "导入 EasyTier 配置",
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp,
                     color = AppTheme.colors.textPrimary
                 )
-                TextButton(
-                    onClick = {
-                        val err = EasyTierRepository.validateToml(tomlText)
-                        validationResult = if (err.isBlank()) "✓ Rust easytier-core 语法校验通过！" else err
-                    }
-                ) {
-                    Text(
-                        "校验语法",
-                        fontWeight = FontWeight.Bold,
-                        color = AppTheme.colors.brandPrimary
-                    )
+                TextButton(onClick = onDismiss) {
+                    Text("关闭", color = AppTheme.colors.textSecondary)
                 }
             }
         },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "使用自定义 TOML 覆盖表单",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AppTheme.colors.textPrimary
-                        )
-                        Text(
-                            text = "开启后直接以文本内容启动 EasyTier",
-                            fontSize = 11.sp,
-                            color = AppTheme.colors.textSecondary
-                        )
-                    }
-                    Switch(
-                        checked = useCustom,
-                        onCheckedChange = {
-                            useCustom = it
-                            if (!it) {
-                                tomlText = generatedToml
-                            }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = AppTheme.colors.brandPrimary
-                        )
-                    )
-                }
-
-                validationResult?.let { msg ->
-                    val isOk = msg.startsWith("✓")
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isOk) AppTheme.colors.statusSuccessBg else AppTheme.colors.statusDangerBg,
-                        border = BorderStroke(1.dp, if (isOk) AppTheme.colors.statusSuccessBorder else AppTheme.colors.innerBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = msg,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = if (isOk) AppTheme.colors.statusSuccessText else AppTheme.colors.statusDangerText,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "粘贴服务端分享的 EasyTier 配置（TOML 文本），会自动填入网络名称、密钥、对端地址等字段。当前配置：${profile.networkName}",
+                    fontSize = 12.sp,
+                    color = AppTheme.colors.textSecondary
+                )
                 OutlinedTextField(
                     value = tomlText,
-                    onValueChange = {
-                        tomlText = it
-                        useCustom = true
-                        validationResult = null
+                    onValueChange = { tomlText = it },
+                    label = { Text("EasyTier 配置内容") },
+                    placeholder = {
+                        Text(
+                            "[network_identity]\nnetwork_name = \"xxx\"\nnetwork_secret = \"xxx\"\n\n[[peer]]\nuri = \"tcp://host:11010\"",
+                            fontSize = 11.sp
+                        )
                     },
-                    textStyle = LocalTextStyle.current.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        color = AppTheme.colors.textPrimary
-                    ),
-                    colors = appTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 260.dp, max = 380.dp),
-                    shape = RoundedCornerShape(12.dp)
+                        .height(220.dp),
+                    textStyle = LocalTextStyle.current.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp
+                    ),
+                    colors = appTextFieldColors()
+                )
+                Text(
+                    "支持 dhcp / ipv4 / hostname / listeners / network_name / network_secret / [[peer]] uri / enable_encryption；未知选项会被忽略。",
+                    fontSize = 11.sp,
+                    color = AppTheme.colors.textMuted
                 )
             }
         },
         confirmButton = {
             Button(
-                onClick = {
-                    val err = EasyTierRepository.validateToml(tomlText)
-                    if (err.isNotBlank()) {
-                        validationResult = err
-                        Toast.makeText(context, "TOML 语法校验未通过，请检查配置", Toast.LENGTH_SHORT).show()
-                    } else {
-                        onSave(useCustom, tomlText)
-                    }
-                },
+                onClick = { onImport(tomlText) },
+                enabled = tomlText.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = AppTheme.colors.brandPrimary)
             ) {
-                Text("保存配置")
+                Text("导入")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text("取消", color = AppTheme.colors.textSecondary)
             }
         }
     )

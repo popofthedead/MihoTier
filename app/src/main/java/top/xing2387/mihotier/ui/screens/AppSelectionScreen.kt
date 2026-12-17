@@ -887,11 +887,11 @@ fun AppSelectionScreen(
                         )
                         OverviewMetricCell(
                             modifier = Modifier.weight(1f),
-                            label = if (easyTierRuntime.isRunning) "组网实时速率" else "双核桥接协议",
+                            label = if (easyTierRuntime.isRunning) "组网实时速率" else "内网桥接方式",
                             value = if (easyTierRuntime.isRunning) {
                                 "↓ ${formatSpeed(easyTierRuntime.rxSpeed)} ↑ ${formatSpeed(easyTierRuntime.txSpeed)}"
-                            } else if (currentEasyTierProfile?.socks5Enabled == true) {
-                                "SOCKS5 :${currentEasyTierProfile.socks5Port}"
+                            } else if (currentEasyTierProfile != null) {
+                                "mihomo 托管"
                             } else {
                                 "本地直连模式"
                             },

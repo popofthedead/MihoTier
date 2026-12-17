@@ -246,7 +246,7 @@ fun AppSettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = "v$appVersion · Mihomo + EasyTier 双核驱动",
+                            text = "v$appVersion · Mihomo 内核托管 EasyTier",
                             fontSize = 12.5.sp,
                             color = AppTheme.colors.textSecondary
                         )
@@ -353,7 +353,7 @@ fun AppSettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "MihoTier 是一款双核网络工具，将 Mihomo 规则分流代理与 EasyTier 去中心化 P2P 虚拟局域网深度融合。\n\n依托创新的双核协同桥接技术，突破 Android 系统单张 VPN 虚拟网卡的限制，实现内网设备互联互通与全网智能科学分流并存。",
+                        text = "MihoTier 将 Mihomo 规则分流代理与 EasyTier 去中心化 P2P 虚拟局域网整合在同一内核中。\n\nEasyTier 以 mihomo 原生出站（type: easytier，支持 TCP+UDP）方式运行，无需额外 SOCKS5 网关；启动 VPN 后自动连接、自动发现内网网段并注入分流规则，实现内网设备互通与全网智能分流并存。",
                         fontSize = 13.5.sp,
                         color = AppTheme.colors.textSecondary,
                         lineHeight = 20.sp
