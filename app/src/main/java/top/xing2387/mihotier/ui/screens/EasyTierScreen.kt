@@ -1649,6 +1649,9 @@ fun EasyTierScreen(
                         if (vpnRunning) onToggleVpn()
                         Toast.makeText(context, "已停止 VPN，EasyTier 出站随之关闭", Toast.LENGTH_SHORT).show()
                     },
+                    onEnableBridge = {
+                        EasyTierRepository.setBridgeEnabled(context, true)
+                    },
                     onConnectBridge = {
                         coroutineScope.launch {
                             withContext(Dispatchers.IO) {
@@ -1888,6 +1891,7 @@ private fun EasyTierRunningTab(
     onRestartNetwork: () -> Unit = {},
     onStopNetwork: () -> Unit,
     onConnectBridge: () -> Unit = {},
+    onEnableBridge: () -> Unit = {},
     onNavigateToLogs: () -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1991,7 +1995,7 @@ private fun EasyTierRunningTab(
                             Text(
                                 text = when {
                                     !vpnRunning -> "点击启动 VPN 后再连接 EasyTier"
-                                    !bridgeEnabled -> "在配置页打开“启用 EasyTier 内网桥接”"
+                                    !bridgeEnabled -> "点击“启用桥接”恢复 EasyTier（VPN 保持运行）"
                                     bridgeConnected -> "实例: ${runtimeState.runningProfileName} · 节点 ${runtimeState.peers.size}"
                                     else -> "点击“连接”让 EasyTier 加入网络并自动发现内网"
                                 },
@@ -2006,20 +2010,22 @@ private fun EasyTierRunningTab(
                         onClick = {
                             when {
                                 !vpnRunning -> onStartNetwork()
-                                bridgeEnabled && !bridgeConnectedForBtn -> onConnectBridge()
+                                !bridgeEnabled -> onEnableBridge()
+                                !bridgeConnectedForBtn -> onConnectBridge()
                                 else -> onStopNetwork()
                             }
                         },
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (vpnRunning && (!bridgeEnabled || bridgeConnectedForBtn)) Color(0xFFDC2626) else AppTheme.colors.brandPrimary
+                            containerColor = if (vpnRunning && bridgeEnabled && bridgeConnectedForBtn) Color(0xFFDC2626) else AppTheme.colors.brandPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = when {
                                 !vpnRunning -> "启动 VPN"
-                                bridgeEnabled && !bridgeConnectedForBtn -> "连接"
+                                !bridgeEnabled -> "启用桥接"
+                                !bridgeConnectedForBtn -> "连接"
                                 else -> "停止"
                             },
                             fontSize = 13.sp,

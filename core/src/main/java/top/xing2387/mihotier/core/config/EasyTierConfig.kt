@@ -279,16 +279,23 @@ object EasyTierRepository {
     val bridgeEnabled: StateFlow<Boolean> = _bridgeEnabled.asStateFlow()
 
     fun setBridgeEnabled(context: Context, enabled: Boolean) {
+        val changed = _bridgeEnabled.value != enabled
         _bridgeEnabled.value = enabled
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_BRIDGE_ENABLED, enabled).apply()
-        // Do not restart the whole VPN on toggle — that closes the tunnel.
-        // The toggle takes effect on the next config build / when user connects.
         if (!enabled) {
             _runtimeState.value = _runtimeState.value.copy(
                 peers = emptyList(), routes = emptyList(), lastError = "",
+                bridgeConnected = false,
                 isRunning = UnifiedVpnService.isRunning()
             )
+        }
+        // Rebuild the mihomo config right away so the easytier outbound is
+        // added/removed immediately instead of waiting for the next VPN start.
+        // (The old reload-loop crash was the YAML indent bug, fixed in 1.4.4;
+        // restartVpn is safe now — see 1.4.10 verification.)
+        if (changed && UnifiedVpnService.isRunning()) {
+            UnifiedVpnService.reloadIfRunning(context)
         }
     }
 

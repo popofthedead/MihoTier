@@ -39,7 +39,6 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -119,29 +118,21 @@ fun AppSelectionScreen(
     val easyTierProfiles by EasyTierRepository.profiles.collectAsState()
     val easyTierSelectedId by EasyTierRepository.selectedProfileId.collectAsState()
     val easyTierRuntime by EasyTierRepository.runtimeState.collectAsState()
+    val easyTierBridgeEnabled by EasyTierRepository.bridgeEnabled.collectAsState()
+    val easyTierConnected = easyTierRuntime.bridgeConnected
     val currentEasyTierProfile = remember(easyTierProfiles, easyTierSelectedId) {
         easyTierProfiles.find { it.id == easyTierSelectedId } ?: easyTierProfiles.firstOrNull()
     }
 
-    var isEasyTierTransitioning by remember { mutableStateOf(false) }
-    var easyTierTargetRunning by remember { mutableStateOf<Boolean?>(null) }
-
-    fun startEasyTierNow() {
-        // EasyTier is mihomo-managed: select profile and toggle the shared VPN.
-        currentEasyTierProfile?.let { EasyTierRepository.selectProfile(context, it.id) }
-        if (!isRunning) onToggleVpn()
-        Toast.makeText(context, "EasyTier 由 mihomo 随 VPN 启动", Toast.LENGTH_SHORT).show()
-    }
-
-    fun onToggleEasyTier() {
-        if (isEasyTierTransitioning) return
-        if (isRunning) {
-            onToggleVpn()
-            Toast.makeText(context, "已停止 VPN，EasyTier 出站随之关闭", Toast.LENGTH_SHORT).show()
-        } else {
-            EasyTierRepository.selectProfile(context, currentEasyTierProfile?.id ?: "")
-            onToggleVpn()
-        }
+    // 首页 EasyTier 开关 = EasyTier 桥接总开关（bridgeEnabled），不再等同于 VPN 开关：
+    // 开 -> mihomo 配置注入 easytier 出站并自动连接；关 -> 移除出站，VPN 保持运行。
+    fun onToggleEasyTierBridge(enabled: Boolean) {
+        EasyTierRepository.setBridgeEnabled(context, enabled)
+        Toast.makeText(
+            context,
+            if (enabled) "EasyTier 已启用" else "EasyTier 已关闭（VPN 保持开启）",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     val profiles by ProfileRepository.profiles.collectAsState()
@@ -224,22 +215,22 @@ fun AppSelectionScreen(
 
     val upSpeedBytes = when {
         isRunning -> trafficStats.upSpeed
-        easyTierRuntime.isRunning -> easyTierRuntime.txSpeed
+        easyTierConnected -> easyTierRuntime.txSpeed
         else -> 0L
     }
     val downSpeedBytes = when {
         isRunning -> trafficStats.downSpeed
-        easyTierRuntime.isRunning -> easyTierRuntime.rxSpeed
+        easyTierConnected -> easyTierRuntime.rxSpeed
         else -> 0L
     }
     val totalUpBytes = when {
         isRunning -> trafficStats.upTotal
-        easyTierRuntime.isRunning -> easyTierRuntime.txTotalBytes
+        easyTierConnected -> easyTierRuntime.txTotalBytes
         else -> 0L
     }
     val totalDownBytes = when {
         isRunning -> trafficStats.downTotal
-        easyTierRuntime.isRunning -> easyTierRuntime.rxTotalBytes
+        easyTierConnected -> easyTierRuntime.rxTotalBytes
         else -> 0L
     }
 
@@ -304,11 +295,11 @@ fun AppSelectionScreen(
                 }
 
                 // Right Action Row (Tunnel status pill & App Settings button)
-                val anyTunActive = isRunning || easyTierRuntime.isRunning
+                val anyTunActive = isRunning || easyTierConnected
                 val tunStatusLabel = when {
-                    isRunning && easyTierRuntime.isRunning -> "已连接 DUO"
+                    isRunning && easyTierConnected -> "已连接 DUO"
                     isRunning -> "已连接 Mihomo"
-                    easyTierRuntime.isRunning -> "已连接 EasyTier"
+                    easyTierConnected -> "已连接 EasyTier"
                     else -> "未连接"
                 }
                 Row(
@@ -382,7 +373,7 @@ fun AppSelectionScreen(
                         .padding(16.dp)
                 ) {
                     // Topology Strip:
-                    val easyTierOnly = !isRunning && easyTierRuntime.isRunning
+                    val easyTierOnly = !isRunning && easyTierConnected
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -394,11 +385,11 @@ fun AppSelectionScreen(
                     ) {
                         TopologyNodeChip(
                             label = "Android TUN",
-                            active = isRunning || easyTierRuntime.isRunning,
+                            active = isRunning || easyTierConnected,
                             activeBg = AppTheme.colors.statusInfoBg,
                             activeText = AppTheme.colors.statusInfoText
                         )
-                        if (isRunning || easyTierRuntime.isRunning) {
+                        if (isRunning || easyTierConnected) {
                             Icon(
                                 imageVector = Icons.Default.SwapHoriz,
                                 contentDescription = null,
@@ -429,7 +420,7 @@ fun AppSelectionScreen(
                                 activeBg = AppTheme.colors.statusSuccessBg,
                                 activeText = AppTheme.colors.statusSuccessText
                             )
-                            if (isRunning && easyTierRuntime.isRunning) {
+                            if (isRunning && easyTierConnected) {
                                 Icon(
                                     imageVector = Icons.Default.SwapHoriz,
                                     contentDescription = null,
@@ -441,7 +432,7 @@ fun AppSelectionScreen(
                             }
                             TopologyNodeChip(
                                 label = "EasyTier",
-                                active = easyTierRuntime.isRunning,
+                                active = easyTierConnected,
                                 activeBg = AppTheme.colors.statusSuccessBg,
                                 activeText = AppTheme.colors.statusSuccessText
                             )
@@ -733,7 +724,7 @@ fun AppSelectionScreen(
                 colors = CardDefaults.cardColors(containerColor = AppTheme.colors.cardBackground),
                 border = BorderStroke(
                     1.dp,
-                    if (easyTierRuntime.isRunning) AppTheme.colors.statusSuccessBorder else AppTheme.colors.cardBorder
+                    if (easyTierConnected) AppTheme.colors.statusSuccessBorder else AppTheme.colors.cardBorder
                 ),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
@@ -764,18 +755,14 @@ fun AppSelectionScreen(
 
                         Spacer(modifier = Modifier.width(14.dp))
 
-                        val easyTierDisplayChecked = easyTierTargetRunning ?: easyTierRuntime.isRunning
+                        val easyTierDisplayChecked = easyTierBridgeEnabled
                         val easyTierStatusText = when {
-                            isEasyTierTransitioning && easyTierTargetRunning == true -> "启动中..."
-                            isEasyTierTransitioning && easyTierTargetRunning == false -> "停止中..."
-                            easyTierRuntime.isRunning -> "组网运行中"
-                            else -> "未连接"
+                            !easyTierBridgeEnabled -> "已关闭"
+                            !isRunning -> "待 VPN 启动"
+                            easyTierConnected -> "已连接"
+                            else -> "连接中…"
                         }
-                        val easyTierBadgeActive = if (isEasyTierTransitioning) {
-                            easyTierTargetRunning == true
-                        } else {
-                            easyTierRuntime.isRunning
-                        }
+                        val easyTierBadgeActive = easyTierBridgeEnabled && isRunning && easyTierConnected
 
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -801,10 +788,11 @@ fun AppSelectionScreen(
                             }
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = if (easyTierRuntime.isRunning) {
-                                    "当前实例: ${easyTierRuntime.runningProfileName}"
-                                } else {
-                                    "点击进入 EasyTier 控制台"
+                                text = when {
+                                    !easyTierBridgeEnabled -> "EasyTier 已关闭 · 点击进入控制台"
+                                    easyTierConnected -> "当前实例: ${easyTierRuntime.runningProfileName}"
+                                    isRunning -> "正在连接 EasyTier…"
+                                    else -> "启动 VPN 后自动连接"
                                 },
                                 fontSize = 12.5.sp,
                                 color = AppTheme.colors.textSecondary
@@ -813,22 +801,7 @@ fun AppSelectionScreen(
 
                         Switch(
                             checked = easyTierDisplayChecked,
-                            onCheckedChange = {
-                                if (!isEasyTierTransitioning) {
-                                    onToggleEasyTier()
-                                }
-                            },
-                            thumbContent = if (isEasyTierTransitioning) {
-                                {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp,
-                                        color = if (easyTierDisplayChecked) AppTheme.colors.statusSuccessText else AppTheme.colors.textMuted
-                                    )
-                                }
-                            } else {
-                                null
-                            },
+                            onCheckedChange = { v -> onToggleEasyTierBridge(v) },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = AppTheme.colors.brandPrimary,
@@ -848,19 +821,19 @@ fun AppSelectionScreen(
                         OverviewMetricCell(
                             modifier = Modifier.weight(1f),
                             label = "虚拟内网 IPv4",
-                            value = if (easyTierRuntime.isRunning) {
+                            value = if (easyTierConnected) {
                                 easyTierRuntime.allocatedIpv4
                             } else if (currentEasyTierProfile?.dhcp == true) {
                                 "DHCP 自动分配"
                             } else {
                                 "${currentEasyTierProfile?.virtualIpv4 ?: "10.144.144.1"}/${currentEasyTierProfile?.networkLength ?: 24}"
                             },
-                            highlight = easyTierRuntime.isRunning
+                            highlight = easyTierConnected
                         )
                         OverviewMetricCell(
                             modifier = Modifier.weight(1f),
                             label = "网络名称 (Network)",
-                            value = if (easyTierRuntime.isRunning) {
+                            value = if (easyTierConnected) {
                                 easyTierRuntime.networkName
                             } else {
                                 currentEasyTierProfile?.networkName?.ifBlank { "easytier" } ?: "easytier"
@@ -878,7 +851,7 @@ fun AppSelectionScreen(
                         OverviewMetricCell(
                             modifier = Modifier.weight(1f),
                             label = "对端节点 (Peers)",
-                            value = if (easyTierRuntime.isRunning) {
+                            value = if (easyTierConnected) {
                                 "${easyTierRuntime.peers.size} 个连接对端"
                             } else {
                                 currentEasyTierProfile?.networkingMethod?.label ?: "手动指定"
@@ -887,15 +860,15 @@ fun AppSelectionScreen(
                         )
                         OverviewMetricCell(
                             modifier = Modifier.weight(1f),
-                            label = if (easyTierRuntime.isRunning) "组网实时速率" else "内网桥接方式",
-                            value = if (easyTierRuntime.isRunning) {
+                            label = if (easyTierConnected) "组网实时速率" else "内网桥接方式",
+                            value = if (easyTierConnected) {
                                 "↓ ${formatSpeed(easyTierRuntime.rxSpeed)} ↑ ${formatSpeed(easyTierRuntime.txSpeed)}"
                             } else if (currentEasyTierProfile != null) {
                                 "mihomo 托管"
                             } else {
                                 "本地直连模式"
                             },
-                            highlight = easyTierRuntime.isRunning && (easyTierRuntime.rxSpeed > 0L || easyTierRuntime.txSpeed > 0L)
+                            highlight = easyTierConnected && (easyTierRuntime.rxSpeed > 0L || easyTierRuntime.txSpeed > 0L)
                         )
                     }
 
