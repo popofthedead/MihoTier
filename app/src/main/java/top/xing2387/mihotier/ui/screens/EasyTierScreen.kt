@@ -1203,28 +1203,41 @@ fun EasyTierScreen(
                                             )
                                         }
 
-                                        EasyTierSwitchItem(
-                                            title = "启用 EasyTier 内网桥接",
-                                            subtitle = "由 mihomo 内核托管（TCP+UDP）。独立于 VPN 开关：首次打开需先启动 VPN，桥接会自动连接并发现家里内网与虚拟网段",
-                                            checked = bridgeEnabled,
-                                            onCheckedChange = { v ->
-                                                EasyTierRepository.setBridgeEnabled(context, v)
-                                                if (v && vpnRunning) {
-                                                    coroutineScope.launch {
-                                                        withContext(Dispatchers.IO) {
-                                                            EasyTierRepository.ensureBridgeStarted(context)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        )
-                                        if (bridgeEnabled && vpnRunning && runtimeState.peers.isEmpty()) {
+                                        // 开关统一由首页控制，这里只显示状态，避免两处重复控制。
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Text(
-                                                text = "桥接已开启，正在连接并发现内网网段…可点下方“启动/连接”立即触发",
-                                                fontSize = 12.sp,
-                                                color = AppTheme.colors.textSecondary
+                                                text = "EasyTier 内网桥接",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = AppTheme.colors.textPrimary
                                             )
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (bridgeEnabled) AppTheme.colors.statusSuccessBg else AppTheme.colors.surfaceVariant
+                                            ) {
+                                                Text(
+                                                    text = when {
+                                                        !bridgeEnabled -> "已关闭"
+                                                        runtimeState.bridgeConnected -> "已连接"
+                                                        vpnRunning -> "连接中…"
+                                                        else -> "已启用（待 VPN 启动）"
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (bridgeEnabled) AppTheme.colors.statusSuccessText else AppTheme.colors.textMuted,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                                                )
+                                            }
                                         }
+                                        Text(
+                                            text = "由 mihomo 内核托管（TCP+UDP）。开关在首页 EasyTier 卡片上控制；启动 VPN 后会自动连接并发现内网网段。",
+                                            fontSize = 12.sp,
+                                            color = AppTheme.colors.textSecondary
+                                        )
                                     }
                                 }
 
